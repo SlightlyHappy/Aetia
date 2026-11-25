@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 Write-Host "============================================================================" -ForegroundColor Cyan
-Write-Host "  DAG Brain - self-hosted launcher" -ForegroundColor Cyan
+Write-Host "  Aetia - self-hosted launcher" -ForegroundColor Cyan
 Write-Host "============================================================================" -ForegroundColor Cyan
 
 if (-not (Test-Path ".env") -and (Test-Path ".env.example")) {
@@ -22,7 +22,7 @@ function Test-Env([string]$py) {
 
 # Use the system Python only if it has every requirement at the right version.
 if (Test-Env "python") {
-    Write-Host "[START] Starting DAG Brain at http://127.0.0.1:8000 ..." -ForegroundColor Green
+    Write-Host "[START] Starting Aetia at http://127.0.0.1:8000 ..." -ForegroundColor Green
     python -m backend.main --open
     exit 0
 }
@@ -52,5 +52,5 @@ if (-not (Test-Env $venvPython)) {
     exit 1
 }
 
-Write-Host "[START] Starting DAG Brain at http://127.0.0.1:8000 ..." -ForegroundColor Green
+Write-Host "[START] Starting Aetia at http://127.0.0.1:8000 ..." -ForegroundColor Green
 & $venvPython -m backend.main --open

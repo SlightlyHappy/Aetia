@@ -1,21 +1,21 @@
-# Contributing to DAG Brain
+# Contributing to Aetia
 
-DAG Brain is created and maintained by [SlightlyHappy](https://github.com/SlightlyHappy). Contributions are welcome, from software developers and from epidemiologists, economists, psychologists, statisticians and other researchers. This page explains how contributions are made and reviewed.
+Aetia is created and maintained by [SlightlyHappy](https://github.com/SlightlyHappy). Contributions are welcome, from software developers and from epidemiologists, economists, psychologists, statisticians and other researchers. This page explains how contributions are made and reviewed.
 
 ## How contributions work
 
 - **Every change goes through a pull request.** Nobody pushes to `main` directly. Each PR needs an approving review from the maintainer, as listed in [`.github/CODEOWNERS`](.github/CODEOWNERS), and passing tests before it can be merged.
 - **The maintainer decides what is merged** and sets the direction of the project. For anything bigger than a small fix, open an issue first, so we can agree on the approach before you spend time on it.
 - **Sign the Contributor License Agreement.** Before your first PR can be merged you must agree to the [CLA](CLA.md), by ticking the box in the PR description or through the CLA bot if it comments on your PR. You keep the copyright to your work; the CLA lets the project keep a single steward and evolve its licensing.
-- **License and name.** The code is licensed under the [GNU AGPL v3](LICENSE) with the additional terms in [NOTICE](NOTICE). The name "DAG Brain" and the logo are not covered by the license (see [TRADEMARKS.md](TRADEMARKS.md)). Do not remove copyright headers or the attribution in the About dialog.
+- **License and name.** The code is licensed under the [GNU AGPL v3](LICENSE) with the additional terms in [NOTICE](NOTICE). The name "Aetia" and the logo are not covered by the license (see [TRADEMARKS.md](TRADEMARKS.md)). Do not remove copyright headers or the attribution in the About dialog.
 
 ## Workflow
 
 ```bash
 # 1. Fork the repository on GitHub, then clone your fork
-git clone https://github.com/YOUR-USERNAME/DAG_Brain.git
-cd DAG_Brain
-git remote add upstream https://github.com/SlightlyHappy/DAG_Brain.git
+git clone https://github.com/YOUR-USERNAME/Aetia.git
+cd Aetia
+git remote add upstream https://github.com/SlightlyHappy/Aetia.git
 
 # 2. Create a branch for your change
 git checkout -b fix/short-description
@@ -24,14 +24,14 @@ git checkout -b fix/short-description
 pip install -r requirements-dev.txt
 pytest
 
-# 4. Push to your fork and open a pull request against SlightlyHappy/DAG_Brain:main
+# 4. Push to your fork and open a pull request against SlightlyHappy/Aetia:main
 ```
 
 Keep pull requests focused: one change per PR, with tests. New source files start with the same copyright header as the existing ones:
 
 ```python
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 ```
 
 ## What a PR must include

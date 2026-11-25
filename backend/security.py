@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 """
 Optional sign-in and hardening for shared deployments.
 
 Local use needs none of this. Set these environment variables to share an
-instance with other people:
+instance with other people (legacy DAGBRAIN_* names are also accepted):
 
-  DAGBRAIN_PASSWORD   one shared passphrase; when set, every page and API call
-                      requires a signed session cookie
-  DAGBRAIN_SECRET     key that signs session cookies (random per start if unset,
-                      which signs everyone out on restart)
-  DAGBRAIN_HOSTED     "1" locks the settings screen: keys, endpoints and privacy
-                      options can then only be set by the server's environment
-  DAGBRAIN_ORIGINS    comma-separated origins allowed to call the API from other
-                      sites; empty (the default) means same-origin only
+  AETIA_PASSWORD   one shared passphrase; when set, every page and API call
+                   requires a signed session cookie
+  AETIA_SECRET     key that signs session cookies (random per start if unset,
+                   which signs everyone out on restart)
+  AETIA_HOSTED     "1" locks the settings screen: keys, endpoints and privacy
+                   options can then only be set by the server's environment
+  AETIA_ORIGINS    comma-separated origins allowed to call the API from other
+                   sites; empty (the default) means same-origin only
 """
 
 from __future__ import annotations
@@ -31,12 +31,17 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-COOKIE = "dagbrain_session"
+COOKIE = "aetia_session"
 SESSION_SECONDS = 24 * 3600
 MAX_BODY_BYTES = 64 * 1024 * 1024
 PUBLIC_PATHS = {"/login", "/api/login", "/api/logout", "/api/health"}
 
-_SECRET = (os.getenv("DAGBRAIN_SECRET") or secrets.token_hex(32)).encode()
+
+def _env(primary: str, legacy: str, default: str = "") -> str:
+    return os.getenv(primary) or os.getenv(legacy) or default
+
+
+_SECRET = (_env("AETIA_SECRET", "DAGBRAIN_SECRET") or secrets.token_hex(32)).encode()
 
 
 def _truthy(v: str | None) -> bool:
@@ -44,11 +49,11 @@ def _truthy(v: str | None) -> bool:
 
 
 def hosted() -> bool:
-    return _truthy(os.getenv("DAGBRAIN_HOSTED"))
+    return _truthy(_env("AETIA_HOSTED", "DAGBRAIN_HOSTED"))
 
 
 def _password() -> str:
-    return os.getenv("DAGBRAIN_PASSWORD", "")
+    return _env("AETIA_PASSWORD", "DAGBRAIN_PASSWORD")
 
 
 def auth_enabled() -> bool:
@@ -56,7 +61,7 @@ def auth_enabled() -> bool:
 
 
 def allowed_origins() -> List[str]:
-    return [o.strip() for o in os.getenv("DAGBRAIN_ORIGINS", "").split(",") if o.strip()]
+    return [o.strip() for o in _env("AETIA_ORIGINS", "DAGBRAIN_ORIGINS").split(",") if o.strip()]
 
 
 # ---------------------------------------------------------------- sessions
@@ -166,7 +171,7 @@ async def api_logout(request: Request) -> Response:
 LOGIN_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex">
-<title>Sign in to DAG Brain</title>
+<title>Sign in to Aetia</title>
 <style>
 :root{--bg:#f3f4f7;--surface:#fcfcfd;--line:#d9dce4;--text:#1c2030;--text2:#566;--accent:#3a55c4;--bad:#b3261e;--ink:#232838;--on:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#14161d;--surface:#1b1e27;--line:#323747;--text:#eceef4;--text2:#a3a9bb;--accent:#8fa4ff;--bad:#ff8a80;--ink:#e6e9f2;--on:#14161d}}
@@ -182,12 +187,12 @@ button:disabled{opacity:.5;cursor:not-allowed}
 small{display:block;margin-top:18px;color:var(--text2);font-size:12px}small a{color:var(--accent)}
 </style></head><body>
 <main>
-<div class="brand"><svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><path d="M8.5 8.6 18.4 12.9M8.5 19.4l9.9-4.3" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".6"/><circle cx="6.5" cy="7.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="6.5" cy="20.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="21.5" cy="14" r="3.6" fill="var(--accent)"/></svg>DAG Brain</div>
+<div class="brand"><svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><path d="M8.5 8.6 18.4 12.9M8.5 19.4l9.9-4.3" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".6"/><circle cx="6.5" cy="7.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="6.5" cy="20.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="21.5" cy="14" r="3.6" fill="var(--accent)"/></svg>Aetia</div>
 <p>This instance is shared by invitation. Enter the passphrase you were given.</p>
 <form id="f"><label for="pw">Passphrase</label>
 <input id="pw" type="password" autocomplete="current-password" required autofocus>
 <button id="go" type="submit">Sign in</button><div id="err" role="alert" aria-live="polite"></div></form>
-<small>DAG Brain, created by <a href="https://github.com/SlightlyHappy" rel="noopener noreferrer">SlightlyHappy</a>. <a href="https://github.com/SlightlyHappy/DAG_Brain" rel="noopener noreferrer">Source code</a> (AGPL-3.0).</small>
+<small>Aetia, created by <a href="https://github.com/SlightlyHappy" rel="noopener noreferrer">SlightlyHappy</a>. <a href="https://github.com/SlightlyHappy/Aetia" rel="noopener noreferrer">Source code</a> (AGPL-3.0).</small>
 </main>
 <script>
 const f=document.getElementById("f"),err=document.getElementById("err"),go=document.getElementById("go");

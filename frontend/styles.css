@@ -1,10 +1,10 @@
 /*
  * SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+ * Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
  * Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
  */
 /* =========================================================================
-   DAG Brain: interface styles
+   Aetia: interface styles
    Concept: a researcher's pen on graph paper. Restrained ink chrome, one
    cobalt accent for focus and selection, and a full role palette reserved
    for the causal graph itself.
@@ -1433,3 +1433,8 @@ button.brand:hover { background: var(--surface-3); }
 .about-credit { font-size: var(--fs-lg); font-weight: 500; }
 
 .hosted-note { margin-bottom: 14px; padding: 8px 10px; border-radius: var(--radius); background: var(--warn-soft); color: var(--text); font-size: var(--fs-sm); }
+
+/* Pathway Lens dimming & highlighting */
+.dag-node.is-dim { opacity: 0.22; transition: opacity .15s ease; }
+.dag-edge.is-dim { opacity: 0.14; transition: opacity .15s ease; }
+.dag-edge.is-hl .edge-line { stroke-width: 2.6px; }

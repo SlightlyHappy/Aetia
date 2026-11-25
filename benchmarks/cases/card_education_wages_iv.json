@@ -1,0 +1,27 @@
+{
+  "id": "card_education_wages_iv",
+  "title": "College proximity, years of schooling, and adult earnings (IV)",
+  "discipline": "Economics & Policy Analysis",
+  "question": "What is the causal return to an additional year of schooling on adult log wages when unobserved ability confounds both schooling and wages, using proximity to a four-year college as an instrument?",
+  "exposure": "Years of schooling",
+  "outcome": "Adult log wages",
+  "source": "Card D. Using geographic variation in college proximity to estimate the return to schooling. NBER Working Paper 4483. 1993.",
+  "reference": {
+    "nodes": [
+      {"id": "college_proximity", "label": "Proximity to 4-year college", "role": "instrument"},
+      {"id": "family_background", "label": "Parental education and region", "role": "confounder"},
+      {"id": "unobserved_ability", "label": "Unobserved ability", "role": "latent", "observed": false},
+      {"id": "schooling", "label": "Years of schooling", "role": "exposure"},
+      {"id": "wages", "label": "Adult log wages", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "college_proximity", "target": "schooling"},
+      {"source": "family_background", "target": "college_proximity"},
+      {"source": "family_background", "target": "schooling"},
+      {"source": "family_background", "target": "wages"},
+      {"source": "unobserved_ability", "target": "schooling"},
+      {"source": "unobserved_ability", "target": "wages"},
+      {"source": "schooling", "target": "wages"}
+    ]
+  }
+}

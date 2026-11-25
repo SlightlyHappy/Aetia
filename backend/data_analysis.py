@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 """
 Data-driven checks of a causal graph and effect estimation.
@@ -20,7 +20,17 @@ Data-driven checks of a causal graph and effect estimation.
      inverse-probability-weighted (AIPW) estimator for a binary exposure,
      both with 5-fold cross-fitting.
 
-3. Sensitivity to unmeasured confounding: E-values (VanderWeele & Ding 2017).
+3. Sensitivity to unmeasured confounding:
+   - E-values (VanderWeele & Ding 2017), and
+   - Cinelli & Hazlett (2020, JRSS-B) partial-R2 sensitivity analysis:
+     Robustness Values (RV_q, RV_{q,alpha}) and observed-covariate benchmarking.
+
+4. Beyond covariate adjustment:
+   - Two-Stage Least Squares (2SLS) instrumental variable estimation with
+     First-Stage partial F-statistic (Stock & Yogo weak-IV check) and
+     Anderson–Rubin (1949) weak-instrument-robust confidence intervals.
+   - Pearl's Front-Door estimator for unmeasured X <-> Y confounding mediated
+     through an unconfounded mediator set M.
 """
 
 from __future__ import annotations
@@ -412,8 +422,336 @@ def estimate_effect(
     )
     result["assumptions"] = [
         "The adjustment set is valid for this DAG, and the DAG is correct.",
-        "No unmeasured confounding beyond what the DAG encodes (probe this with the E-value).",
+        "No unmeasured confounding beyond what the DAG encodes (probe this with the E-value and Cinelli–Hazlett RV).",
         "Positivity: check the propensity range for binary exposures.",
         "Variables are measured without important error and units do not interfere.",
     ]
+    # 4. Cinelli & Hazlett (2020) omitted-variable sensitivity & covariate benchmarking.
+    result["sensitivity_ovb"] = cinelli_hazlett_sensitivity(
+        yv, xv, Z, adjustment_labels=list(adjustment)
+    )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Cinelli & Hazlett (2020, JRSS-B) omitted-variable sensitivity analysis
+# ---------------------------------------------------------------------------
+
+
+def _rv_from_f(fq: float) -> float:
+    if fq <= 0:
+        return 0.0
+    return float(0.5 * (math.sqrt(fq ** 4 + 4.0 * fq ** 2) - fq ** 2))
+
+
+def cinelli_hazlett_sensitivity(
+    y: np.ndarray,
+    x: np.ndarray,
+    Z: np.ndarray,
+    adjustment_labels: Optional[Sequence[str]] = None,
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
+    """Cinelli & Hazlett (2020, JRSS-B) sensitivity statistics for linear OLS.
+
+    Computes partial R^2_{Y~D|X}, Robustness Value RV_{q=1} (to reduce the
+    estimate to zero), RV_{q=1,alpha} (to bring the estimate to statistical
+    insignificance at level alpha), and formal benchmarking against each
+    observed covariate in Z (1x and 2x as strong as covariate j).
+    """
+    n = len(y)
+    D = np.column_stack([np.ones(n), x, Z]) if Z.size else np.column_stack([np.ones(n), x])
+    p = D.shape[1]
+    dof = max(n - p, 1)
+    XtX_inv = np.linalg.pinv(D.T @ D)
+    beta = XtX_inv @ D.T @ y
+    resid = y - D @ beta
+    s2 = float((resid @ resid) / dof)
+    se_ols = float(math.sqrt(max(s2 * XtX_inv[1, 1], 1e-18)))
+    est = float(beta[1])
+    t_val = abs(est / se_ols) if se_ols > 0 else 0.0
+
+    r2_yd_x = float((t_val ** 2) / (t_val ** 2 + dof)) if (t_val ** 2 + dof) > 0 else 0.0
+    f_val = math.sqrt(r2_yd_x / max(1.0 - r2_yd_x, 1e-12))
+    rv_q1 = _rv_from_f(f_val)
+
+    # RV_{q=1, alpha}: threshold t* for significance at level alpha
+    t_crit = float(stats.t.ppf(1.0 - alpha / 2.0, df=max(dof - 1, 1)))
+    f_crit = t_crit / math.sqrt(max(dof - 1, 1))
+    fq_alpha = max(0.0, f_val - f_crit)
+    rv_q1_alpha = _rv_from_f(fq_alpha)
+
+    # Benchmark against each observed numeric covariate column (when 1-to-1 with labels)
+    benchmarks: List[Dict[str, Any]] = []
+    if Z.size and adjustment_labels and Z.shape[1] == len(adjustment_labels):
+        for j, name in enumerate(adjustment_labels):
+            col_idx = 2 + j
+            se_j = float(math.sqrt(max(s2 * XtX_inv[col_idx, col_idx], 1e-18)))
+            t_yj = abs(float(beta[col_idx]) / se_j) if se_j > 0 else 0.0
+            r2_y_j = float((t_yj ** 2) / (t_yj ** 2 + dof)) if (t_yj ** 2 + dof) > 0 else 0.0
+
+            # Partial R^2 of exposure X with covariate j given other covariates
+            Dx = np.column_stack([np.ones(n), Z])
+            dof_x = max(n - Dx.shape[1], 1)
+            Dx_inv = np.linalg.pinv(Dx.T @ Dx)
+            bx = Dx_inv @ Dx.T @ x
+            rx = x - Dx @ bx
+            sx2 = float((rx @ rx) / dof_x)
+            se_xj = float(math.sqrt(max(sx2 * Dx_inv[1 + j, 1 + j], 1e-18)))
+            t_xj = abs(float(bx[1 + j]) / se_xj) if se_xj > 0 else 0.0
+            r2_x_j = float((t_xj ** 2) / (t_xj ** 2 + dof_x)) if (t_xj ** 2 + dof_x) > 0 else 0.0
+
+            # Adjusted estimate for a confounder U with (k*r2_x_j, k*r2_y_j)
+            def _bias(r2_dz: float, r2_yz: float) -> float:
+                r2_dz = min(max(r2_dz, 0.0), 0.999)
+                r2_yz = min(max(r2_yz, 0.0), 0.999)
+                bf = math.sqrt((r2_yz * r2_dz) / max(1.0 - r2_dz, 1e-9))
+                return se_ols * math.sqrt(dof) * bf
+
+            sign = 1.0 if est >= 0 else -1.0
+            b1 = _bias(r2_x_j, r2_y_j)
+            b2 = _bias(min(2.0 * r2_x_j, 0.95), min(2.0 * r2_y_j, 0.95))
+            benchmarks.append({
+                "covariate": name,
+                "r2_treatment_partial": round(r2_x_j, 4),
+                "r2_outcome_partial": round(r2_y_j, 4),
+                "adjusted_est_1x": round(est - sign * b1, 4),
+                "adjusted_est_2x": round(est - sign * b2, 4),
+                "survives_1x": (est - sign * b1) * est > 0,
+                "survives_2x": (est - sign * b2) * est > 0,
+            })
+
+    return {
+        "partial_r2_yd_x": round(r2_yd_x, 5),
+        "rv_q1": round(rv_q1, 4),
+        "rv_q1_alpha": round(rv_q1_alpha, 4),
+        "t_value": round(t_val, 3),
+        "dof": dof,
+        "alpha": alpha,
+        "benchmarks": benchmarks,
+        "meaning": (
+            f"An unobserved confounder would need to explain at least {rv_q1 * 100:.1f}% of the residual variance "
+            f"of both exposure and outcome (RV_q=1) to reduce the point estimate to zero, or {rv_q1_alpha * 100:.1f}% "
+            f"(RV_q=1,alpha={alpha}) to render it statistically insignificant (Cinelli & Hazlett 2020)."
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Instrumental Variable (2SLS) with First-Stage F & Anderson-Rubin CI
+# ---------------------------------------------------------------------------
+
+
+def estimate_iv_2sls(
+    df: pd.DataFrame,
+    mapping: Dict[str, str],
+    x: str,
+    y: str,
+    z_id: str,
+    w_ids: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """Two-Stage Least Squares (2SLS) for a single instrument Z (conditional on W),
+    with heteroskedasticity-robust SE, Stock-Yogo First-Stage partial F check,
+    and Anderson-Rubin (1949) weak-instrument-robust 95% confidence interval."""
+    needed = [x, y, z_id, *w_ids]
+    cols = [mapping[v] for v in needed]
+    sub = df[cols].dropna()
+    n = len(sub)
+    if n < 50:
+        raise ValueError(f"Only {n} complete rows; at least 50 are needed for 2SLS.")
+
+    xv = _numeric(sub, mapping[x])
+    yv = _numeric(sub, mapping[y])
+    zv = _numeric(sub, mapping[z_id])
+    W = _design(sub, [mapping[w] for w in w_ids])
+
+    # Partial out intercept + W from X, Y, Z (Frisch-Waugh-Lovell)
+    C = np.column_stack([np.ones(n), W]) if W.size else np.ones((n, 1))
+    def _resid(v: np.ndarray) -> np.ndarray:
+        return v - C @ np.linalg.lstsq(C, v, rcond=None)[0]
+
+    xr, yr, zr = _resid(xv), _resid(yv), _resid(zv)
+    dof1 = max(n - C.shape[1] - 1, 1)
+
+    # First stage: xr ~ zr
+    zz = float(zr @ zr)
+    if zz <= 1e-12:
+        raise ValueError("Instrument has zero residual variation after conditioning on W.")
+    gamma = float((zr @ xr) / zz)
+    x_hat = gamma * zr
+    e1 = xr - x_hat
+    s1_sq = float((e1 @ e1) / dof1)
+    se_gamma = math.sqrt(max(s1_sq / zz, 1e-18))
+    first_stage_f = float((gamma / se_gamma) ** 2)
+    first_stage_r2 = float(1.0 - (e1 @ e1) / max(float(xr @ xr), 1e-12))
+
+    # Second stage: 2SLS point estimate = (zr' yr) / (zr' xr)
+    zx = float(zr @ xr)
+    if abs(zx) <= 1e-12:
+        raise ValueError("Instrument is orthogonal to exposure; 2SLS is undefined.")
+    beta_iv = float((zr @ yr) / zx)
+
+    # Heteroskedasticity-robust (HC1) standard error on structural residuals
+    u = yr - beta_iv * xr
+    meat = float(np.sum((zr * u) ** 2))
+    scale = n / max(n - C.shape[1] - 1, 1)
+    se_iv = math.sqrt(max(scale * meat / (zx ** 2), 1e-18))
+
+    # Anderson-Rubin (1949) weak-IV-robust 95% confidence set (exact quadratic inversion)
+    # AR(b0) = dof1 * ((zr'(yr - b0*xr))^2) / (zz * ||yr - b0*xr||^2 - (zr'(yr - b0*xr))^2) <= F_{1, dof1, 0.95}
+    f_crit = float(stats.f.ppf(0.95, 1, dof1))
+    # Rewrite as a*b0^2 + b*b0 + c <= 0
+    zy = float(zr @ yr)
+    yy = float(yr @ yr)
+    xy = float(xr @ yr)
+    xx = float(xr @ xr)
+    k = f_crit / (dof1 + f_crit)
+    # (zy - b0*zx)^2 <= k * zz * (yy - 2*b0*xy + b0^2*xx)
+    a_q = zx ** 2 - k * zz * xx
+    b_q = -2.0 * zx * zy + 2.0 * k * zz * xy
+    c_q = zy ** 2 - k * zz * yy
+    disc = b_q ** 2 - 4.0 * a_q * c_q
+    ar_ci: Dict[str, Any]
+    if a_q > 0 and disc >= 0:
+        r1 = (-b_q - math.sqrt(disc)) / (2.0 * a_q)
+        r2 = (-b_q + math.sqrt(disc)) / (2.0 * a_q)
+        ar_ci = {"bounded": True, "low": float(min(r1, r2)), "high": float(max(r1, r2))}
+    else:
+        ar_ci = {
+            "bounded": False,
+            "low": None,
+            "high": None,
+            "note": "Unbounded Anderson-Rubin confidence set: instrument is too weak to bound the effect reliably.",
+        }
+
+    weak = first_stage_f < 10.0
+    return {
+        "method": "iv_2sls",
+        "label": "Two-Stage Least Squares (2SLS) with HC1 SE & Anderson–Rubin CI",
+        "n": n,
+        "instrument": z_id,
+        "conditional_on": list(w_ids),
+        "estimate": beta_iv,
+        "se": se_iv,
+        "ci_low": beta_iv - 1.96 * se_iv,
+        "ci_high": beta_iv + 1.96 * se_iv,
+        "first_stage_f": round(first_stage_f, 2),
+        "first_stage_partial_r2": round(first_stage_r2, 4),
+        "weak_instrument": weak,
+        "weak_instrument_warning": (
+            f"First-stage F = {first_stage_f:.2f} (< 10): weak instrument! 2SLS may be biased toward OLS; rely on the Anderson–Rubin confidence set."
+            if weak
+            else f"First-stage F = {first_stage_f:.2f} (>= 10): instrument relevance passes the Stock–Yogo rule of thumb."
+        ),
+        "anderson_rubin_ci": ar_ci,
+        "assumptions": [
+            "Relevance: Z strongly affects X (tested via First-Stage F).",
+            "Exclusion restriction: Z affects Y only through X (cannot be verified from data alone).",
+            "Independence / Exchangeability: Z shares no unmeasured common cause with Y given W.",
+            "Monotonicity (for LATE interpretation with heterogeneous effects).",
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Front-Door Estimator (Pearl 1995 / 2009)
+# ---------------------------------------------------------------------------
+
+
+def estimate_frontdoor(
+    df: pd.DataFrame,
+    mapping: Dict[str, str],
+    x: str,
+    y: str,
+    m_ids: Sequence[str],
+    bootstrap: int = 200,
+) -> Dict[str, Any]:
+    """Front-door causal effect estimator for unmeasured X <-> Y confounding
+    mediated through an unconfounded mediator set M.
+
+    Uses the linear-SEM front-door product-of-paths estimator for continuous
+    variables (exact in linear Gaussian / additive SEMs: beta = sum_j a_j * b_j,
+    where M_j = a_j X + e_j and Y = b' M + c X + u) and Pearl's discrete
+    plug-in front-door formula when both X and M are binary/discrete, with
+    percentile bootstrap 95% confidence intervals.
+    """
+    m_list = list(m_ids)
+    if not m_list:
+        raise ValueError("Front-door estimation requires at least one mediator M.")
+    cols = [mapping[v] for v in [x, y, *m_list]]
+    sub = df[cols].dropna()
+    n = len(sub)
+    if n < 50:
+        raise ValueError(f"Only {n} complete rows; at least 50 are needed for front-door estimation.")
+
+    xv = _numeric(sub, mapping[x])
+    yv = _numeric(sub, mapping[y])
+    M = np.column_stack([_numeric(sub, mapping[m]) for m in m_list])
+
+    x_bin = column_kind(sub[mapping[x]]) == "binary"
+    m_single_bin = len(m_list) == 1 and column_kind(sub[mapping[m_list[0]]]) == "binary"
+
+    def _point_est(x_arr: np.ndarray, y_arr: np.ndarray, m_arr: np.ndarray) -> float:
+        if x_bin and m_single_bin:
+            xb = (x_arr == np.nanmax(x_arr)).astype(int)
+            mb = (m_arr[:, 0] == np.nanmax(m_arr[:, 0])).astype(int)
+            px1 = float(xb.mean())
+            px0 = 1.0 - px1
+            # E[Y | do(x)] = sum_m P(M=m | X=x) * sum_{x'} E[Y | X=x', M=m] P(X=x')
+            def _ey_do(x_val: int) -> float:
+                mask_x = xb == x_val
+                if mask_x.sum() == 0:
+                    return float("nan")
+                pm1_x = float(mb[mask_x].mean())
+                pm0_x = 1.0 - pm1_x
+                total = 0.0
+                for m_val, pm in ((0, pm0_x), (1, pm1_x)):
+                    inner = 0.0
+                    for xp, pxp in ((0, px0), (1, px1)):
+                        cell = (xb == xp) & (mb == m_val)
+                        ey_cell = float(y_arr[cell].mean()) if cell.sum() > 0 else float(y_arr[mb == m_val].mean())
+                        inner += ey_cell * pxp
+                    total += pm * inner
+                return total
+            return _ey_do(1) - _ey_do(0)
+
+        # General continuous/multi-mediator front-door via path decomposition:
+        # Stage 1: M_j ~ 1 + X  -> slope a_j
+        # Stage 2: Y ~ 1 + M + X -> slope vector b on M (controlling for X blocks M <- X <-> Y!)
+        nn = len(x_arr)
+        Dx = np.column_stack([np.ones(nn), x_arr])
+        a_vec = np.linalg.lstsq(Dx, m_arr, rcond=None)[0][1, :]  # shape (k,)
+        Dmy = np.column_stack([np.ones(nn), m_arr, x_arr])
+        b_vec = np.linalg.lstsq(Dmy, y_arr, rcond=None)[0][1 : 1 + m_arr.shape[1]]
+        return float(a_vec @ b_vec)
+
+    est = _point_est(xv, yv, M)
+    rng = np.random.default_rng(SEED)
+    boots = []
+    for _ in range(bootstrap):
+        idx = rng.integers(0, n, n)
+        b_est = _point_est(xv[idx], yv[idx], M[idx])
+        if math.isfinite(b_est):
+            boots.append(b_est)
+    se = float(np.std(boots, ddof=1)) if len(boots) > 1 else 0.0
+    ci_low = float(np.percentile(boots, 2.5)) if boots else est - 1.96 * se
+    ci_high = float(np.percentile(boots, 97.5)) if boots else est + 1.96 * se
+
+    return {
+        "method": "frontdoor",
+        "label": (
+            "Non-parametric discrete Front-Door estimator (Pearl 1995, bootstrap CI)"
+            if (x_bin and m_single_bin)
+            else "Front-Door mediator estimator (Pearl 1995, bootstrap CI)"
+        ),
+        "n": n,
+        "mediators": m_list,
+        "estimate": est,
+        "se": se,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "assumptions": [
+            "M intercepts every directed causal path from X to Y (no direct X -> Y effect).",
+            "No unmeasured confounding between X and M.",
+            "Every back-door path from M to Y is blocked by X.",
+        ],
+    }

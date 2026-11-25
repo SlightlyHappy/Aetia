@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 services:
-  dag-brain:
+  aetia:
     build: .
-    container_name: dag-brain
+    container_name: aetia
     ports:
       - "${PORT:-8000}:8000"
     volumes:
@@ -24,7 +24,7 @@ services:
   # Optional bundled Ollama container (run with: docker compose --profile local-ai up -d)
   ollama:
     image: ollama/ollama:latest
-    container_name: dag-brain-ollama
+    container_name: aetia-ollama
     profiles: ["local-ai"]
     ports:
       - "11434:11434"

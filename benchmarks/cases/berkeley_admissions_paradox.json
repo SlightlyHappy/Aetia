@@ -1,0 +1,24 @@
+{
+  "id": "berkeley_admissions_paradox",
+  "title": "Applicant gender, department choice, and graduate admissions (Simpson's Paradox)",
+  "discipline": "Sociology & Policy Analysis",
+  "question": "What is the total vs direct causal effect of applicant gender on graduate school admission rates when applicants apply to departments with different baseline selectivity?",
+  "exposure": "Applicant gender",
+  "outcome": "Graduate admission",
+  "source": "Bickel PJ, Hammel EA, O'Connell JW. Sex bias in graduate admissions: data from Berkeley. Science. 1975;187(4175):398-404; Pearl (2009).",
+  "reference": {
+    "nodes": [
+      {"id": "gender", "label": "Applicant gender", "role": "exposure"},
+      {"id": "department", "label": "Chosen academic department", "role": "mediator"},
+      {"id": "qualifications", "label": "Prior academic qualifications", "role": "competing_exposure"},
+      {"id": "admission", "label": "Graduate admission", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "gender", "target": "department"},
+      {"source": "gender", "target": "admission"},
+      {"source": "department", "target": "admission"},
+      {"source": "qualifications", "target": "department"},
+      {"source": "qualifications", "target": "admission"}
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 from typing import List, Dict, Any, Set, Tuple, Optional
 import re
@@ -217,6 +217,44 @@ class CausalEngine:
             for i in cc.implied_independencies(cg)
         ]
 
+        # Optimal adjustment set (minimum asymptotic variance; Henckel et al. 2022)
+        opt_raw = cc.optimal_adjustment_set(cg, x, y) if estimand == "total_effect" else {"exists": False, "set": [], "guaranteed_optimal": False, "note": ""}
+        optimal_adj = {
+            "exists": opt_raw["exists"],
+            "variables": self._fmt_set(opt_raw["set"]),
+            "guaranteed_optimal": opt_raw["guaranteed_optimal"],
+            "note": opt_raw["note"],
+        }
+
+        # Bias amplification (Z-bias) when conditioning on unnecessary instruments
+        z_bias_ids = cc.bias_amplification_variables(cg, x, y, adjusted) if estimand == "total_effect" else []
+
+        # Front-door identification (Pearl 1995 / 2009) — works even under X <-> Y latent confounding
+        fd_raw = cc.frontdoor_sets(cg, x, y) if estimand == "total_effect" else []
+        frontdoor = [
+            {
+                "mediators": self._fmt_set(fd["mediators"]),
+                "formula": fd["formula"],
+                "criterion": fd["criterion"],
+            }
+            for fd in fd_raw
+        ]
+
+        # Markov equivalence class (CPDAG: compelled vs reversible edges)
+        cpdag_raw = cc.cpdag_edges(cg)
+        cpdag = {
+            "compelled": [
+                {"source": e["source"], "target": e["target"], "label": f"{self.label(e['source'])} -> {self.label(e['target'])}"}
+                for e in cpdag_raw["compelled"]
+            ],
+            "reversible": [
+                {"source": e["source"], "target": e["target"], "label": f"{self.label(e['source'])} - {self.label(e['target'])}"}
+                for e in cpdag_raw["reversible"]
+            ],
+            "has_latent": cpdag_raw["has_latent"],
+            "note": cpdag_raw["note"],
+        }
+
         # Methodological traps, judged by the criterion rather than by path counts.
         if estimand == "total_effect":
             forb = cc.forbidden(cg, x, y)
@@ -256,11 +294,24 @@ class CausalEngine:
                 "type": f"{n_open} open non-causal path{'s' if n_open != 1 else ''}",
                 "message": f"The current adjustment leaves {n_open} non-causal path(s) between '{self.label(x)}' and '{self.label(y)}' open.",
             })
-        if not exists:
+        if z_bias_ids:
+            warnings.append({
+                "severity": "warning",
+                "type": "Bias amplification (Z-bias): conditioning on an instrument",
+                "message": f"Adjusting for {', '.join(self.label(v) for v in z_bias_ids)} is not needed to block any back-door path and acts as an instrument. Conditioning on it inflates variance and amplifies any residual unmeasured confounding (Myers et al. 2011).",
+            })
+        if not exists and frontdoor:
+            m_names = ", ".join(m["label"] for m in frontdoor[0]["mediators"])
+            warnings.append({
+                "severity": "info",
+                "type": "Identifiable via the Front-Door Criterion",
+                "message": f"Covariate adjustment cannot identify the effect due to unmeasured confounding, but the mediator set {{{m_names}}} satisfies Pearl's front-door criterion.",
+            })
+        elif not exists:
             warnings.append({
                 "severity": "critical",
                 "type": "Not identifiable by covariate adjustment",
-                "message": "No set of observed variables satisfies the criterion, usually because of an unmeasured confounder. Consider an instrument, a front-door mechanism, or a sensitivity analysis (E-value).",
+                "message": "No set of observed variables satisfies the criterion, usually because of an unmeasured confounder. Consider an instrument (2SLS), a front-door mechanism, or a sensitivity analysis (E-value / Cinelli–Hazlett).",
             })
         if truncated:
             warnings.append({
@@ -269,15 +320,26 @@ class CausalEngine:
                 "message": "The graph has many paths, so only the first 400 are listed. Validity is still decided exactly by d-separation.",
             })
 
+        id_status = (
+            "identifiable_by_adjustment"
+            if exists
+            else ("identifiable_by_frontdoor" if frontdoor else "not_identifiable_by_adjustment")
+        )
         identification = {
-            "status": "identifiable_by_adjustment" if exists else "not_identifiable_by_adjustment",
+            "status": id_status,
             "criterion": (
                 "single-door criterion (Pearl 2009, Theorem 5.3.1)"
                 if estimand == "direct_effect"
-                else "generalised adjustment criterion (Shpitser et al. 2010; Perkovic et al. 2018)"
+                else (
+                    "generalised adjustment criterion (Shpitser et al. 2010; Perkovic et al. 2018)"
+                    if exists
+                    else ("front-door criterion (Pearl 1995; Pearl 2009, Theorem 3.3.4)" if frontdoor else "generalised adjustment criterion (Shpitser et al. 2010; Perkovic et al. 2018)")
+                )
             ),
             "current_set_valid": current_valid,
             "search_complete": search.complete,
+            "optimal_adjustment_set": optimal_adj,
+            "frontdoor_sets": frontdoor,
             "instrument_note": (
                 "Instrument candidates meet necessary graphical conditions under this DAG only. "
                 "Instrument strength, the exclusion restriction and the absence of instrument-outcome "
@@ -291,8 +353,13 @@ class CausalEngine:
             "exposure": {"id": x, "label": self.label(x)},
             "outcome": {"id": y, "label": self.label(y)},
             "current_adjustment_valid": current_valid,
-            "identifiable": exists,
+            "identifiable": exists or bool(frontdoor),
+            "identifiable_by_adjustment": exists,
             "minimal_adjustment_sets": [self._fmt_set(s) for s in search.sets],
+            "optimal_adjustment_set": optimal_adj,
+            "frontdoor_sets": frontdoor,
+            "cpdag": cpdag,
+            "bias_amplification": self._fmt_set(z_bias_ids),
             "paths": paths,
             "open_backdoor_paths": open_non_causal,
             "causal_paths": causal_paths,
@@ -408,8 +475,8 @@ class CausalEngine:
         exp_label = self.node_map[exposures[0]].label if exposures else "Exposure"
         out_label = self.node_map[outcomes[0]].label if outcomes else "Outcome"
         return f"""# ============================================================================
-# Reproducible R Causal Analysis Script — generated by DAG Brain (created by SlightlyHappy,
-# https://github.com/SlightlyHappy/DAG_Brain)
+# Reproducible R Causal Analysis Script — generated by Aetia (created by SlightlyHappy,
+# https://github.com/SlightlyHappy/Aetia)
 # Project: {project_title}
 # ============================================================================
 library(dagitty)
@@ -449,8 +516,8 @@ ggdag_status(causal_model, text = FALSE, use_labels = "name") +
                 dot.append(f'"{n.id}" [observed="no"];')
         gml_edges = " ".join(dot)
         return f'''"""
-Reproducible Python DoWhy causal inference script, generated by DAG Brain
-(created by SlightlyHappy, https://github.com/SlightlyHappy/DAG_Brain)
+Reproducible Python DoWhy causal inference script, generated by Aetia
+(created by SlightlyHappy, https://github.com/SlightlyHappy/Aetia)
 Project: {project_title}
 """
 import pandas as pd
@@ -491,7 +558,7 @@ def run_causal_estimation(df: pd.DataFrame):
 
     def to_latex_tikz(self) -> str:
         lines = [
-            "% LaTeX TikZ causal DAG, generated by DAG Brain (created by SlightlyHappy, https://github.com/SlightlyHappy/DAG_Brain)",
+            "% LaTeX TikZ causal DAG, generated by Aetia (created by SlightlyHappy, https://github.com/SlightlyHappy/Aetia)",
             "\\begin{tikzpicture}[>=stealth, node distance=2.5cm, every node/.style={rectangle, rounded corners, draw, align=center, font=\\small, minimum height=0.8cm, minimum width=1.8cm}]",
         ]
         for n in self.nodes_list:

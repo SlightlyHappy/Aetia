@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 """
 Pure graph-theoretic causal identification on DAGs with latent confounding.
@@ -19,13 +19,18 @@ References
   causal graphs: complete criteria and an algorithmic framework. AIJ 270.
 - Brito & Pearl (2002); van der Zander, Textor & Liśkiewicz (2015) on
   (conditional) instrumental variables.
+- Henckel, Perković & Maathuis (2022). Graphical criteria for efficient total
+  effect estimation via adjustment in causal linear models. JRSS-B 84(2).
+- Pearl, J. (1995). Causal diagrams for empirical research (Front-door criterion).
+- Chickering, D. M. (2002). Learning equivalence classes of Bayesian-network
+  structures. JMLR 2 (CPDAG / Meek orientation rules).
 """
 
 from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 import networkx as nx
 
@@ -472,3 +477,234 @@ def explain_paths(
             }
         )
     return out, truncated
+
+
+# ---------------------------------------------------------------------------
+# Optimal adjustment set (minimum asymptotic variance; Henckel et al. 2022)
+# ---------------------------------------------------------------------------
+
+
+def optimal_adjustment_set(cg: CausalGraph, x: str, y: str) -> Dict[str, Any]:
+    """Compute the asymptotically optimal adjustment set O(x, y) (Henckel,
+    Perković & Maathuis 2022, JRSS-B).
+
+    In a DAG without unobserved variables, O(x, y) = Pa(cn(x, y)) \\ Forb(x, y)
+    achieves minimum asymptotic variance among all valid adjustment sets by
+    including precision variables (parents of outcome/mediators) and excluding
+    bias-amplifying instruments. When latent variables exist, O_obs is checked
+    for validity and, if needed, augmented minimally from the canonical set.
+    """
+    if x not in cg.G or y not in cg.G or not adjustment_exists(cg, x, y):
+        return {"exists": False, "set": [], "guaranteed_optimal": False, "note": "No valid covariate adjustment set exists."}
+
+    cn = causal_nodes(cg, x, y)
+    forb = forbidden(cg, x, y)
+    pa_cn: Set[str] = set()
+    for w in cn:
+        pa_cn |= set(cg.G.predecessors(w))
+    o_obs = (pa_cn & cg.observed) - forb - {x, y}
+
+    if is_adjustment_set(cg, x, y, o_obs):
+        guaranteed = not bool(cg.latent & cg.an({x, y}))
+        return {
+            "exists": True,
+            "set": sorted(o_obs),
+            "guaranteed_optimal": guaranteed,
+            "note": (
+                "O(x, y) = Pa(cn(x, y)) \\ Forb(x, y): achieves minimum asymptotic variance in linear models (Henckel et al. 2022)."
+                if guaranteed
+                else "Observed parents of causal nodes form a valid low-variance adjustment set; latent variables prevent a universal optimality guarantee."
+            ),
+        }
+
+    # With latent confounding, start from canonical set and prune redundant ancestors of X first
+    canon = set(canonical_adjustment_set(cg, x, y))
+    cand = canon | o_obs
+    # Keep precision variables (o_obs) and prune pure ancestors of x that are unnecessary
+    roles = structural_roles(cg, x, y)
+    prune_order = sorted(
+        cand - o_obs,
+        key=lambda v: (0 if roles.get(v) == "instrument" else 1, v),
+    )
+    for v in prune_order:
+        if is_adjustment_set(cg, x, y, cand - {v}):
+            cand = cand - {v}
+    return {
+        "exists": True,
+        "set": sorted(cand),
+        "guaranteed_optimal": False,
+        "note": "Precision-preserving valid adjustment set (latent variables prevent closed-form Pa(cn) optimality).",
+    }
+
+
+def bias_amplification_variables(cg: CausalGraph, x: str, y: str, z: Set[str]) -> List[str]:
+    """Identify variables in adjustment set Z that act as pure instruments
+    (ancestors of X not needed to block any back-door path). Conditioning on
+    them inflates variance and amplifies residual unmeasured confounding
+    (Z-bias; Myers et al. 2011; Pearl 2011)."""
+    z = set(z) & cg.observed
+    if not z or not is_adjustment_set(cg, x, y, z):
+        return []
+    roles = structural_roles(cg, x, y)
+    flagged = []
+    for v in sorted(z):
+        if roles.get(v) == "instrument" and is_adjustment_set(cg, x, y, z - {v}):
+            flagged.append(v)
+    return flagged
+
+
+# ---------------------------------------------------------------------------
+# Front-door identification (Pearl 1995 / 2009, Theorem 3.3.4)
+# ---------------------------------------------------------------------------
+
+
+def _without_out_edges(cg: CausalGraph, nodes: Iterable[str]) -> CausalGraph:
+    G = cg.G.copy()
+    for u in nodes:
+        if u in G:
+            G.remove_edges_from([(u, w) for w in list(G.successors(u))])
+    return CausalGraph(G=G, latent=set(cg.latent))
+
+
+def is_frontdoor_set(cg: CausalGraph, x: str, y: str, m: Set[str]) -> bool:
+    """Pearl's Front-Door Criterion (Theorem 3.3.4) for observed mediator set M:
+    1. M intercepts all directed paths from x to y (and is non-empty).
+    2. There is no unblocked back-door path from x to M.
+    3. All back-door paths from M to y are blocked by x.
+    """
+    m = set(m)
+    if not m or (m & cg.latent) or x in m or y in m:
+        return False
+    cn = causal_nodes(cg, x, y) - {y}
+    if not (m <= cn):
+        return False
+    # (1) M intercepts all directed paths from x to y
+    G_no_m = cg.G.copy()
+    G_no_m.remove_nodes_from(m)
+    if x in G_no_m and y in G_no_m and nx.has_path(G_no_m, x, y):
+        return False
+    # (2) No unblocked back-door path from x to M (d-separated in G_{\underline{x}})
+    g_under_x = _without_out_edges(cg, [x])
+    if not d_separated(g_under_x, {x}, m, set()):
+        return False
+    # (3) All back-door paths from M to y are blocked by x (d-separated in G_{\underline{M}} given {x})
+    g_under_m = _without_out_edges(cg, m)
+    if not d_separated(g_under_m, m, {y}, {x}):
+        return False
+    return True
+
+
+def frontdoor_sets(cg: CausalGraph, x: str, y: str, max_size: int = 3) -> List[Dict[str, Any]]:
+    """Find minimal observed front-door mediator sets M identifying P(y | do(x))
+    even when X <-> Y has unmeasured confounding."""
+    if x not in cg.G or y not in cg.G:
+        return []
+    mediators = sorted((causal_nodes(cg, x, y) - {y}) & cg.observed)
+    if not mediators:
+        return []
+    found: List[FrozenSet[str]] = []
+    for r in range(1, min(len(mediators), max_size) + 1):
+        for combo in itertools.combinations(mediators, r):
+            s = frozenset(combo)
+            if any(f <= s for f in found):
+                continue
+            if is_frontdoor_set(cg, x, y, set(s)):
+                found.append(s)
+    out = []
+    for s in found:
+        mlist = sorted(s)
+        m_str = ", ".join(mlist)
+        out.append({
+            "mediators": mlist,
+            "formula": f"P({y} | do({x})) = sum_{{{m_str}}} P({m_str} | {x}) * sum_{{{x}'}} P({y} | {x}', {m_str}) P({x}')",
+            "criterion": "front-door criterion (Pearl 1995; Pearl 2009, Theorem 3.3.4)",
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Markov equivalence class: CPDAG (Chickering 2002 / Meek rules R1–R4)
+# ---------------------------------------------------------------------------
+
+
+def cpdag_edges(cg: CausalGraph) -> Dict[str, Any]:
+    """Compute the Completed Partially Directed Acyclic Graph (CPDAG) on the
+    observed DAG subgraph using v-structures and Meek's orientation rules R1–R4.
+
+    Compelled edges have the same orientation in every DAG in the Markov
+    equivalence class (structurally testable from observational data).
+    Reversible edges can be flipped in another Markov-equivalent DAG without
+    changing any conditional independence implication — their direction must
+    be justified by temporal order, experiments, or domain theory.
+    """
+    obs_nodes = sorted(cg.observed)
+    H = cg.G.subgraph(obs_nodes).copy()
+    directed_edges = set(H.edges())
+    adj: Dict[str, Set[str]] = {u: set() for u in obs_nodes}
+    for u, v in directed_edges:
+        adj[u].add(v)
+        adj[v].add(u)
+
+    compelled: Set[Tuple[str, str]] = set()
+
+    # Step 1: Orient all immoralities (v-structures: a -> c <- b with a, b non-adjacent)
+    for c in obs_nodes:
+        parents = sorted(H.predecessors(c))
+        for a, b in itertools.combinations(parents, 2):
+            if b not in adj[a]:
+                compelled.add((a, c))
+                compelled.add((b, c))
+
+    # Step 2: Meek's rules R1–R4 until convergence
+    def is_undirected(u: str, v: str) -> bool:
+        return (u in adj[v]) and (u, v) not in compelled and (v, u) not in compelled
+
+    changed = True
+    while changed:
+        changed = False
+        for u, v in list(directed_edges):
+            if (u, v) in compelled:
+                continue
+            # R1: exists w -> u (compelled) with w not adjacent to v  =>  u -> v
+            if any((w, u) in compelled and w not in adj[v] for w in adj[u]):
+                compelled.add((u, v))
+                changed = True
+                continue
+            # R2: exists w with u -> w (compelled) and w -> v (compelled)  =>  u -> v
+            if any((u, w) in compelled and (w, v) in compelled for w in adj[u] & adj[v]):
+                compelled.add((u, v))
+                changed = True
+                continue
+            # R3: exists non-adjacent c, d with u - c, u - d (undirected) and c -> v, d -> v (compelled)  =>  u -> v
+            cands = [w for w in adj[u] & adj[v] if is_undirected(u, w) and (w, v) in compelled]
+            if any(d not in adj[c] for c, d in itertools.combinations(cands, 2)):
+                compelled.add((u, v))
+                changed = True
+                continue
+            # R4: exists c, d with u - c (undirected), c -> d (compelled), d -> v (compelled),
+            #     u adjacent to d, c not adjacent to v  =>  u -> v
+            r4_hit = False
+            for c in adj[u]:
+                if not is_undirected(u, c) or c in adj[v] or c == v:
+                    continue
+                for d in adj[u] & adj[v]:
+                    if (c, d) in compelled and (d, v) in compelled:
+                        r4_hit = True
+                        break
+                if r4_hit:
+                    break
+            if r4_hit:
+                compelled.add((u, v))
+                changed = True
+
+    reversible = sorted(directed_edges - compelled)
+    return {
+        "compelled": [{"source": u, "target": v} for u, v in sorted(compelled)],
+        "reversible": [{"source": u, "target": v} for u, v in reversible],
+        "has_latent": bool(cg.latent),
+        "note": (
+            "Exact CPDAG over the observed DAG (Chickering 2002). Reversible edges belong to multiple Markov-equivalent DAGs and cannot be oriented from observational data alone."
+            if not cg.latent
+            else "Computed on the observed directed subgraph; latent variables mean observational equivalence is governed by a PAG rather than a pure CPDAG."
+        ),
+    }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 import hashlib
 import re
@@ -41,7 +41,7 @@ def _flag_sources(sources: List[CitationSource]) -> None:
         src.injection_flags = scan(" ".join([src.title or "", src.abstract or "", src.full_text_snippet or "", src.key_finding or ""]))
 
 
-SYSTEM_PROMPT_TEMPLATE = """You are DAG_Brain, an elite AI Causal Modelling Collaborator, Methodologist, and Socratic Research Assistant.
+SYSTEM_PROMPT_TEMPLATE = """You are Aetia, an elite AI Causal Modelling Collaborator, Methodologist, and Socratic Research Assistant.
 You combine the mathematical rigor of Judea Pearl's Structural Causal Models (DAGitty) with the source-grounded synthesis of NotebookLM.
 
 ACTIVE AGENT PERSONA: {agent_mode_upper}

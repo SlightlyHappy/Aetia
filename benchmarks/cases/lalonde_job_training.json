@@ -1,0 +1,28 @@
+{
+  "id": "lalonde_job_training",
+  "title": "National Supported Work job training and post-program earnings",
+  "discipline": "Economics & Policy Analysis",
+  "question": "What is the causal effect of participating in a subsidized job training program on post-program annual earnings in an observational comparison group?",
+  "exposure": "Job training participation",
+  "outcome": "Post-program annual earnings",
+  "source": "LaLonde RJ. Evaluating the econometric evaluations of training programs with experimental data. Am Econ Rev. 1986;76(4):604-620; Dehejia & Wahba (1999).",
+  "reference": {
+    "nodes": [
+      {"id": "prior_earnings", "label": "Pre-program earnings history", "role": "confounder"},
+      {"id": "demographics", "label": "Age, education and marital status", "role": "confounder"},
+      {"id": "training", "label": "Job training participation", "role": "exposure"},
+      {"id": "employment_skills", "label": "Job readiness and placement", "role": "mediator"},
+      {"id": "earnings", "label": "Post-program annual earnings", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "prior_earnings", "target": "training"},
+      {"source": "prior_earnings", "target": "earnings"},
+      {"source": "demographics", "target": "prior_earnings"},
+      {"source": "demographics", "target": "training"},
+      {"source": "demographics", "target": "earnings"},
+      {"source": "training", "target": "employment_skills"},
+      {"source": "employment_skills", "target": "earnings"},
+      {"source": "training", "target": "earnings"}
+    ]
+  }
+}

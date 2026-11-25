@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 import json
 from typing import Dict, Any, List, Optional
@@ -94,8 +94,8 @@ async def call_llm_json(
                     return None
                 headers = {
                     "Authorization": f"Bearer {api_key}",
-                    "HTTP-Referer": "https://github.com/dag-brain/dag-brain",
-                    "X-Title": "DAG_Brain Causal Studio",
+                    "HTTP-Referer": "https://github.com/aetia/aetia",
+                    "X-Title": "Aetia Causal Studio",
                     "Content-Type": "application/json",
                 }
             elif provider == "gemini":

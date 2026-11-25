@@ -1,0 +1,30 @@
+{
+  "id": "sepsis_alert_icu_mortality",
+  "title": "Algorithmic sepsis early-warning alerts and ICU mortality",
+  "discipline": "Clinical Medicine & Health Informatics",
+  "question": "What is the total causal effect of deploying an automated EHR sepsis early-warning alert on 30-day ICU mortality?",
+  "exposure": "Automated sepsis EHR alert",
+  "outcome": "30-day ICU mortality",
+  "source": "Clinical AI deployment causal model (alert fatigue, baseline SOFA acuity, time-to-antibiotics).",
+  "reference": {
+    "nodes": [
+      {"id": "baseline_acuity", "label": "Baseline SOFA acuity score", "role": "confounder"},
+      {"id": "ward_staffing", "label": "ICU nurse-to-patient staffing ratio", "role": "confounder"},
+      {"id": "sepsis_alert", "label": "Automated sepsis EHR alert", "role": "exposure"},
+      {"id": "antibiotic_timing", "label": "Time to first broad-spectrum antibiotic", "role": "mediator"},
+      {"id": "alert_fatigue", "label": "Clinician alert fatigue", "role": "mediator"},
+      {"id": "icu_mortality", "label": "30-day ICU mortality", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "baseline_acuity", "target": "sepsis_alert"},
+      {"source": "baseline_acuity", "target": "icu_mortality"},
+      {"source": "ward_staffing", "target": "alert_fatigue"},
+      {"source": "ward_staffing", "target": "antibiotic_timing"},
+      {"source": "ward_staffing", "target": "icu_mortality"},
+      {"source": "sepsis_alert", "target": "antibiotic_timing"},
+      {"source": "sepsis_alert", "target": "alert_fatigue"},
+      {"source": "alert_fatigue", "target": "antibiotic_timing"},
+      {"source": "antibiotic_timing", "target": "icu_mortality"}
+    ]
+  }
+}

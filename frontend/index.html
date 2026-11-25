@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   SPDX-License-Identifier: AGPL-3.0-or-later
-  Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+  Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
   Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 -->
 <html lang="en">
@@ -9,9 +9,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <title>DAG Brain</title>
+  <title>Aetia</title>
   <meta name="author" content="SlightlyHappy" />
-  <meta name="description" content="DAG Brain: a self-hosted workspace for causal diagrams you can defend. Created by SlightlyHappy." />
+  <meta name="description" content="Aetia: a self-hosted workspace for causal diagrams you can defend. Created by SlightlyHappy." />
   <link rel="stylesheet" href="/static/styles.css" />
   <script>
     try { const t = localStorage.getItem("dagbrain.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
@@ -78,14 +78,14 @@
       <svg class="i"><use href="#i-panel-left"/></svg>
     </button>
 
-    <button class="brand" id="btnAbout" type="button" title="About DAG Brain, created by SlightlyHappy" aria-label="About DAG Brain">
+    <button class="brand" id="btnAbout" type="button" title="About Aetia, created by SlightlyHappy" aria-label="About Aetia">
       <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
         <path d="M8.5 8.6 18.4 12.9M8.5 19.4l9.9-4.3" class="brand-edge"/>
         <circle cx="6.5" cy="7.5" r="3.2" class="brand-node"/>
         <circle cx="6.5" cy="20.5" r="3.2" class="brand-node"/>
         <circle cx="21.5" cy="14" r="3.6" class="brand-node brand-node-accent"/>
       </svg>
-      <span class="brand-name">DAG Brain</span>
+      <span class="brand-name">Aetia</span>
     </button>
 
     <div class="study-switch">
@@ -297,6 +297,15 @@
           <button id="btnAddNodeQuick" class="btn btn-ghost btn-sm" type="button" title="Add variable (N)"><svg class="i"><use href="#i-plus"/></svg><span class="hide-narrow">Variable</span></button>
           <button id="btnConnectMode" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" title="Draw an arrow (A)"><svg class="i"><use href="#i-arrow-up-right"/></svg><span class="hide-narrow">Arrow</span></button>
           <button id="btnAutoLayout" class="btn btn-ghost btn-sm" type="button" title="Arrange variables by time wave (L)"><svg class="i"><use href="#i-layers"/></svg><span class="hide-narrow">Arrange</span></button>
+          <span class="tools-sep" aria-hidden="true"></span>
+          <label class="sr-only" for="lensSelect">Pathway lens</label>
+          <select id="lensSelect" class="select select-sm" title="Filter or highlight pathways on the graph">
+            <option value="all">Lens: All edges</option>
+            <option value="backdoor">Lens: Open backdoor</option>
+            <option value="causal">Lens: Causal paths</option>
+            <option value="weak">Lens: Weak evidence</option>
+            <option value="cpdag">Lens: CPDAG reversible</option>
+          </select>
           <span class="tools-sep" aria-hidden="true"></span>
           <div class="zoom">
             <button id="btnZoomOut" class="icon-btn icon-btn-sm" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg class="i"><use href="#i-minus"/></svg></button>
@@ -789,20 +798,20 @@
     <div class="dialog-inner">
       <header class="dialog-head">
         <div>
-          <h2 id="aboutTitle">DAG Brain</h2>
+          <h2 id="aboutTitle">Aetia</h2>
           <p class="muted">A self-hosted workspace for causal diagrams you can defend.</p>
         </div>
         <button class="icon-btn" type="button" data-close="aboutModal" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
       </header>
       <div class="dialog-body about-body">
         <p class="about-credit">Created and maintained by <a href="https://github.com/SlightlyHappy" target="_blank" rel="noopener noreferrer">SlightlyHappy</a>.</p>
-        <p><span id="aboutVersion">Version</span>. Source code: <a href="https://github.com/SlightlyHappy/DAG_Brain" target="_blank" rel="noopener noreferrer">github.com/SlightlyHappy/DAG_Brain</a></p>
-        <p class="muted">Copyright © 2026 SlightlyHappy. DAG Brain is free software: you can redistribute it and modify it under the terms of the GNU Affero General Public License, version 3 or later, with the additional attribution and trademark terms in the NOTICE file. It comes with ABSOLUTELY NO WARRANTY. If you run a modified version for others, you must offer them its source code and keep this notice.</p>
-        <p class="muted">"DAG Brain" and its logo identify the official project and may not be used for modified versions. Contributions are welcome through pull requests.</p>
+        <p><span id="aboutVersion">Version</span>. Source code: <a href="https://github.com/SlightlyHappy/Aetia" target="_blank" rel="noopener noreferrer">github.com/SlightlyHappy/Aetia</a></p>
+        <p class="muted">Copyright © 2026 SlightlyHappy. Aetia is free software: you can redistribute it and modify it under the terms of the GNU Affero General Public License, version 3 or later, with the additional attribution and trademark terms in the NOTICE file. It comes with ABSOLUTELY NO WARRANTY. If you run a modified version for others, you must offer them its source code and keep this notice.</p>
+        <p class="muted">"Aetia" and its logo identify the official project and may not be used for modified versions. Contributions are welcome through pull requests.</p>
       </div>
       <footer class="dialog-foot">
-        <a class="btn btn-ghost" href="https://github.com/SlightlyHappy/DAG_Brain/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
-        <a class="btn btn-secondary" href="https://github.com/SlightlyHappy/DAG_Brain" target="_blank" rel="noopener noreferrer">View source</a>
+        <a class="btn btn-ghost" href="https://github.com/SlightlyHappy/Aetia/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+        <a class="btn btn-secondary" href="https://github.com/SlightlyHappy/Aetia" target="_blank" rel="noopener noreferrer">View source</a>
         <button id="btnSignOut" class="btn btn-ghost hidden" type="button">Sign out</button>
       </footer>
     </div>

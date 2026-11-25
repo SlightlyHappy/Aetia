@@ -1,6 +1,6 @@
-# DAG Brain: architecture
+# Aetia: architecture
 
-This document describes how DAG Brain is built and why. Its central idea is a strict separation between **AI reasoning**, which may be wrong, and the **authoritative research state**, which changes only through validated, researcher-approved operations and is analysed only by deterministic, tested mathematics.
+This document describes how Aetia is built and why. Its central idea is a strict separation between **AI reasoning**, which may be wrong, and the **authoritative research state**, which changes only through validated, researcher-approved operations and is analysed only by deterministic, tested mathematics.
 
 Contents:
 

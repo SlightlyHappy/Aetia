@@ -1,10 +1,10 @@
 /*
  * SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+ * Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
  * Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
  */
 /**
- * DAG Brain: frontend controller.
+ * Aetia: frontend controller.
  * Causal graph canvas, sources library with AI summaries, notebook,
  * evidence matrix, lab briefing, history and assistant.
  */
@@ -336,8 +336,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 });
 
-// DAG Brain, created by SlightlyHappy: https://github.com/SlightlyHappy/DAG_Brain
-console.info("%cDAG Brain%c created by SlightlyHappy · https://github.com/SlightlyHappy/DAG_Brain", "font-weight:600", "font-weight:400");
+// Aetia, created by SlightlyHappy: https://github.com/SlightlyHappy/Aetia
+console.info("%cAetia%c created by SlightlyHappy · https://github.com/SlightlyHappy/Aetia", "font-weight:600", "font-weight:400");
 
 async function loadHealth() {
   try {
@@ -917,6 +917,8 @@ function renderDiagnostics() {
     cls = "is-warn"; ic = "info"; title = "Set an exposure and an outcome"; sub = "";
   } else if (diag.current_adjustment_valid) {
     cls = "is-ok"; ic = "circle-check"; title = "Identifiable"; sub = "with the current adjustment";
+  } else if ((diag.frontdoor_sets || []).length > 0 && !diag.identifiable_by_adjustment) {
+    cls = "is-ok"; ic = "circle-check"; title = "Identifiable (Front-door)"; sub = "via unconfounded mediator";
   } else if (openCount > 0) {
     cls = "is-warn"; ic = "alert"; title = `${openCount} open backdoor ${openCount === 1 ? "path" : "paths"}`; sub = "";
   } else {
@@ -944,6 +946,25 @@ function renderDiagnostics() {
           ${isCurrent ? icon("check") : ""}<span class="brace">{</span>${label}<span class="brace">}</span></button>`;
       });
       if (minSets.length > 4) html += `<span class="adj-label">+${minSets.length - 4} more</span>`;
+    }
+    const opt = diag.optimal_adjustment_set;
+    if (opt && opt.exists && (opt.variables || []).length > 0) {
+      const optIds = opt.variables.map((v) => v.id);
+      const optKey = optIds.slice().sort().join(",");
+      const alreadyShown = minSets.slice(0, 4).some((s) => s.map((x) => x.id).sort().join(",") === optKey);
+      if (!alreadyShown) {
+        const isCurrentOpt = optKey === current;
+        const optLabel = opt.variables.map((x) => escapeHtml(x.label)).join(", ");
+        html += `<span class="adj-label" title="${escapeHtml(opt.note || "")}">Min-variance O(X,Y)</span>`;
+        html += `<button class="adj-chip ${isCurrentOpt ? "is-current" : ""}" data-ids="${escapeHtml(optIds.join(","))}" type="button"
+          title="${escapeHtml(opt.note || "Apply asymptotically optimal minimum-variance adjustment set")}">
+          ${isCurrentOpt ? icon("check") : ""}<span class="brace">{</span>${optLabel}<span class="brace">}</span></button>`;
+      }
+    }
+    const fds = diag.frontdoor_sets || [];
+    if (fds.length > 0 && !diag.identifiable_by_adjustment) {
+      const mLabels = fds[0].mediators.map((m) => escapeHtml(m.label)).join(", ");
+      html += `<span class="adj-iv" title="${escapeHtml(fds[0].formula || "")}">Front-door set: <strong>{${mLabels}}</strong></span>`;
     }
     const ivs = diag.instrumental_variables || [];
     if (ivs.length > 0) {
@@ -1198,6 +1219,51 @@ function renderCanvas() {
   const nodeMap = Object.fromEntries(nodes.map((n) => [n.id, n]));
   const pairKeys = new Set(edges.map((e) => `${e.source}|${e.target}`));
 
+  // Pathway Lens filtering/highlighting
+  const lens = ($("lensSelect") && $("lensSelect").value) || "all";
+  const diag = proj.diagnostics || {};
+  let lensEdgePairs = null;
+  let lensNodeIds = null;
+  if (lens === "backdoor") {
+    lensEdgePairs = new Set();
+    lensNodeIds = new Set();
+    (diag.open_backdoor_paths || []).forEach((p) => {
+      const ns = p.nodes || [];
+      ns.forEach((n) => lensNodeIds.add(n));
+      for (let i = 0; i < ns.length - 1; i++) {
+        lensEdgePairs.add(`${ns[i]}|${ns[i + 1]}`);
+        lensEdgePairs.add(`${ns[i + 1]}|${ns[i]}`);
+      }
+    });
+  } else if (lens === "causal") {
+    lensEdgePairs = new Set();
+    lensNodeIds = new Set();
+    (diag.causal_paths || []).forEach((p) => {
+      const ns = p.nodes || [];
+      ns.forEach((n) => lensNodeIds.add(n));
+      for (let i = 0; i < ns.length - 1; i++) lensEdgePairs.add(`${ns[i]}|${ns[i + 1]}`);
+    });
+  } else if (lens === "weak") {
+    const weakIds = new Set(((diag.scientific_support || {}).edges || []).filter((r) => r.weak).map((r) => r.edge_id));
+    lensEdgePairs = new Set();
+    lensNodeIds = new Set();
+    edges.forEach((e) => {
+      if (weakIds.has(e.id)) {
+        lensEdgePairs.add(`${e.source}|${e.target}`);
+        lensNodeIds.add(e.source);
+        lensNodeIds.add(e.target);
+      }
+    });
+  } else if (lens === "cpdag") {
+    lensEdgePairs = new Set();
+    lensNodeIds = new Set();
+    ((diag.cpdag || {}).reversible || []).forEach((e) => {
+      lensEdgePairs.add(`${e.source}|${e.target}`);
+      lensNodeIds.add(e.source);
+      lensNodeIds.add(e.target);
+    });
+  }
+
   // Edges
   edges.forEach((edge) => {
     const u = nodeMap[edge.source];
@@ -1216,7 +1282,9 @@ function renderCanvas() {
     const p2 = boxExit(v.x, v.y, bend ? cxp : u.x, bend ? cyp : u.y, 5);
     const d = bend ? `M ${p0.x} ${p0.y} Q ${cxp} ${cyp} ${p2.x} ${p2.y}` : `M ${p0.x} ${p0.y} L ${p2.x} ${p2.y}`;
 
-    const g = svgEl("g", { "data-id": edge.id, "data-src": edge.source, "data-tgt": edge.target }, `dag-edge e-${status} ${state.selectedEdgeId === edge.id ? "selected" : ""}`);
+    const dimByLens = lensEdgePairs !== null && !lensEdgePairs.has(`${edge.source}|${edge.target}`);
+    const hlByLens = lensEdgePairs !== null && !dimByLens;
+    const g = svgEl("g", { "data-id": edge.id, "data-src": edge.source, "data-tgt": edge.target }, `dag-edge e-${status} ${state.selectedEdgeId === edge.id ? "selected" : ""} ${dimByLens ? "is-dim" : ""} ${hlByLens ? "is-hl" : ""}`);
     const title = svgEl("title");
     title.textContent = `${u.label} ${bi ? "↔" : "→"} ${v.label}: ${bi ? "shared latent cause" : EVIDENCE_LABELS[edge.evidence_class] || ""}${edge.contested ? " (contested)" : ""}${edge.mechanism ? `. ${edge.mechanism}` : ""}`;
     const marker = state.selectedEdgeId === edge.id ? "url(#arrow-hl)" : `url(#arrow-${status})`;
@@ -1247,6 +1315,7 @@ function renderCanvas() {
     const role = ROLE_LABELS[node.role] ? node.role : "other";
     const sel = state.selectedNodeId === node.id;
     const isSource = state.connectSourceId === node.id;
+    const nodeDim = lensNodeIds !== null && lensNodeIds.size > 0 && !lensNodeIds.has(node.id);
     const g = svgEl(
       "g",
       {
@@ -1257,7 +1326,7 @@ function renderCanvas() {
         "aria-pressed": String(sel),
         "aria-label": `${node.label}, ${ROLE_LABELS[role]}${node.adjusted ? ", adjusted for" : ""}, time ${node.time_index}`,
       },
-      `dag-node role-${role} ${sel ? "selected" : ""} ${latent ? "is-latent" : ""} ${isSource ? "is-source" : ""}`
+      `dag-node role-${role} ${sel ? "selected" : ""} ${latent ? "is-latent" : ""} ${isSource ? "is-source" : ""} ${nodeDim ? "is-dim" : ""}`
     );
     const title = svgEl("title");
     title.textContent = node.operationalization ? `${node.label}\n${node.operationalization}` : node.label;
@@ -2505,6 +2574,9 @@ function bindUIEvents() {
   $("btnEmptyAddNode").onclick = addNode;
   $("btnConnectMode").onclick = () => setConnectMode(!state.connectMode);
   $("btnAutoLayout").onclick = autoLayout;
+  if ($("lensSelect")) {
+    $("lensSelect").addEventListener("change", () => renderCanvas());
+  }
   $("btnResetZoom").onclick = fitView;
   $("btnZoomIn").onclick = () => zoomAt(1 / 1.25);
   $("btnZoomOut").onclick = () => zoomAt(1.25);
@@ -3047,6 +3119,11 @@ function renderDataView() {
 
   const imp = state.dataResults.implications;
   const est = state.dataResults.estimate;
+  const ivEst = state.dataResults.iv;
+  const fdEst = state.dataResults.frontdoor;
+  const diag = proj.diagnostics || {};
+  const ivs = diag.instrumental_variables || [];
+  const fds = diag.frontdoor_sets || [];
   el.innerHTML = `
     <section class="data-block">
       <h3>${escapeHtml(ds.filename)}</h3>
@@ -3078,11 +3155,15 @@ function renderDataView() {
 
     <section class="data-block">
       <h3>Estimate the effect</h3>
-      <p class="muted">Uses your current adjustment set if the engine certifies it, otherwise the first minimal valid set. If the effect is not identifiable by adjustment, no number is produced.</p>
+      <p class="muted">Uses your current adjustment set if the engine certifies it, otherwise the first minimal valid set. Includes HC3 regression, cross-fitted double machine learning (PLM / AIPW), E-values and Cinelli–Hazlett omitted-variable sensitivity benchmarks.</p>
       <div class="data-actions">
-        <button id="btnRunEstimate" class="btn btn-primary btn-sm" type="button">Estimate ${escapeHtml(((proj.diagnostics || {}).exposure || {}).label || "exposure")} → ${escapeHtml(((proj.diagnostics || {}).outcome || {}).label || "outcome")}</button>
+        <button id="btnRunEstimate" class="btn btn-primary btn-sm" type="button">Estimate ${escapeHtml((diag.exposure || {}).label || "exposure")} → ${escapeHtml((diag.outcome || {}).label || "outcome")}</button>
+        ${ivs.length ? `<button id="btnRunIV" class="btn btn-secondary btn-sm" type="button">Estimate via 2SLS IV (${escapeHtml(ivs[0].label)})</button>` : ""}
+        ${fds.length ? `<button id="btnRunFrontdoor" class="btn btn-secondary btn-sm" type="button">Estimate via Front-Door ({${escapeHtml(fds[0].mediators.map((m) => m.label).join(", "))}})</button>` : ""}
       </div>
       <div id="estimateOut">${est ? estimateHtml(est) : ""}</div>
+      <div id="ivOut">${ivEst ? ivEstimateHtml(ivEst) : ""}</div>
+      <div id="frontdoorOut">${fdEst ? frontdoorEstimateHtml(fdEst) : ""}</div>
     </section>`;
 
   $("btnSaveMapping").onclick = async () => {
@@ -3123,6 +3204,28 @@ function renderDataView() {
     } catch (err) { reportError("No estimate", err); }
     finally { setLoading(btn, false); }
   };
+  if ($("btnRunIV")) {
+    $("btnRunIV").onclick = async () => {
+      const btn = $("btnRunIV");
+      setLoading(btn, true);
+      try {
+        state.dataResults.iv = await api(`/api/projects/${proj.id}/datasets/${ds.id}/estimate-iv`, { method: "POST", body: "{}" });
+        $("ivOut").innerHTML = ivEstimateHtml(state.dataResults.iv);
+      } catch (err) { reportError("2SLS IV failed", err); }
+      finally { setLoading(btn, false); }
+    };
+  }
+  if ($("btnRunFrontdoor")) {
+    $("btnRunFrontdoor").onclick = async () => {
+      const btn = $("btnRunFrontdoor");
+      setLoading(btn, true);
+      try {
+        state.dataResults.frontdoor = await api(`/api/projects/${proj.id}/datasets/${ds.id}/estimate-frontdoor`, { method: "POST", body: "{}" });
+        $("frontdoorOut").innerHTML = frontdoorEstimateHtml(state.dataResults.frontdoor);
+      } catch (err) { reportError("Front-door estimation failed", err); }
+      finally { setLoading(btn, false); }
+    };
+  }
 }
 
 function implicationsHtml(r) {
@@ -3176,6 +3279,19 @@ function estimateHtml(r) {
       <div class="estimate-meaning">${escapeHtml(e.meaning || "")}</div>
     </div>`).join("");
   const ev = r.e_value || {};
+  const ovb = r.sensitivity_ovb || null;
+  const ovbBench = ovb && (ovb.benchmarks || []).length
+    ? `<table class="res-table" style="margin-top:10px">
+        <thead><tr><th scope="col">Confounder benchmark (Cinelli &amp; Hazlett 2020)</th><th scope="col">Partial R² (X)</th><th scope="col">Partial R² (Y)</th><th scope="col">Adjusted est. (1×)</th><th scope="col">Adjusted est. (2×)</th></tr></thead>
+        <tbody>${ovb.benchmarks.map((b) => `<tr>
+          <td>${escapeHtml(b.covariate)}</td>
+          <td class="num">${(b.r2_treatment_partial * 100).toFixed(1)}%</td>
+          <td class="num">${(b.r2_outcome_partial * 100).toFixed(1)}%</td>
+          <td class="num">${fmtNum(b.adjusted_est_1x)} ${b.survives_1x ? "" : `<span class="pill pill-bad">sign flips</span>`}</td>
+          <td class="num">${fmtNum(b.adjusted_est_2x)} ${b.survives_2x ? "" : `<span class="pill pill-bad">sign flips</span>`}</td>
+        </tr>`).join("")}</tbody>
+      </table>`
+    : "";
   return `
     <p class="muted" style="margin-top:10px">${escapeHtml(r.exposure)} → ${escapeHtml(r.outcome)}, n = ${r.n.toLocaleString()}, adjusted for ${r.adjusted_for_labels.length ? escapeHtml(r.adjusted_for_labels.join(", ")) : "nothing (the empty set is valid)"}, using ${escapeHtml(r.adjustment_source)}. Graph version ${r.graph_version}.</p>
     <div class="estimate-grid">${cards}
@@ -3185,10 +3301,40 @@ function estimateHtml(r) {
         <div class="estimate-ci">For the confidence limit: ${fmtNum(ev.ci_limit, 2)}</div>
         <div class="estimate-meaning">${escapeHtml(ev.meaning || "")}</div>
       </div>
+      ${ovb ? `<div class="estimate">
+        <div class="estimate-label">Cinelli–Hazlett Robustness Value (RV<sub>q=1</sub>)</div>
+        <div class="estimate-value">${(ovb.rv_q1 * 100).toFixed(1)}%</div>
+        <div class="estimate-ci">To insignificance (α=0.05): ${(ovb.rv_q1_alpha * 100).toFixed(1)}% · Partial R²: ${(ovb.partial_r2_yd_x * 100).toFixed(2)}%</div>
+        <div class="estimate-meaning">${escapeHtml(ovb.meaning || "")}</div>
+      </div>` : ""}
     </div>
     ${forestHtml(Object.values(est).map((e) => ({ name: e.label.split(" (")[0].split(",")[0], estimate: e.estimate, ci_low: e.ci_low, ci_high: e.ci_high })))}
+    ${ovbBench}
     <p class="muted" style="margin-top:12px">These numbers are causal only under these assumptions:</p>
     <ul class="assumption-list">${(r.assumptions || []).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>`;
+}
+
+function ivEstimateHtml(r) {
+  const ar = r.anderson_rubin_ci || {};
+  const arText = ar.bounded ? `${fmtNum(ar.low)} to ${fmtNum(ar.high)}` : (ar.note || "Unbounded (weak instrument)");
+  return `
+    <div class="estimate" style="margin-top:12px">
+      <div class="estimate-label">${escapeHtml(r.label)} · Instrument: ${escapeHtml(r.instrument_label)}</div>
+      <div class="estimate-value">${fmtNum(r.estimate)}</div>
+      <div class="estimate-ci">95% CI ${fmtNum(r.ci_low)} to ${fmtNum(r.ci_high)} · First-Stage F = <strong>${r.first_stage_f}</strong> (${r.weak_instrument ? "weak" : "passes F ≥ 10"})</div>
+      <div class="estimate-ci">Anderson–Rubin weak-IV-robust 95% CI: ${escapeHtml(arText)}</div>
+      <div class="estimate-meaning">${escapeHtml(r.weak_instrument_warning || "")}</div>
+    </div>`;
+}
+
+function frontdoorEstimateHtml(r) {
+  return `
+    <div class="estimate" style="margin-top:12px">
+      <div class="estimate-label">${escapeHtml(r.label)} · Mediators: {${escapeHtml((r.mediator_labels || []).join(", "))}}</div>
+      <div class="estimate-value">${fmtNum(r.estimate)}</div>
+      <div class="estimate-ci">95% bootstrap CI ${fmtNum(r.ci_low)} to ${fmtNum(r.ci_high)} · n = ${r.n.toLocaleString()}</div>
+      <div class="estimate-meaning">Identifies the effect even under unmeasured exposure–outcome confounding via ${escapeHtml(r.formula || "")}.</div>
+    </div>`;
 }
 
 const QUESTION_LABELS = {

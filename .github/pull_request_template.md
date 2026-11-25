@@ -11,4 +11,4 @@
 - [ ] I have read [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md).
 - [ ] `pytest` passes locally.
 - [ ] New source files carry the copyright header, and I removed no existing header or attribution.
-- [ ] **I agree to the [Contributor License Agreement](../blob/main/CLA.md)** for this and my future contributions to DAG Brain.
+- [ ] **I agree to the [Contributor License Agreement](../blob/main/CLA.md)** for this and my future contributions to Aetia.

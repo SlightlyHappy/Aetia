@@ -1,8 +1,8 @@
-# DAG Brain Individual Contributor License Agreement
+# Aetia Individual Contributor License Agreement
 
-Thank you for contributing to DAG Brain, created and maintained by SlightlyHappy ("the Maintainer"). This agreement clarifies the rights you grant in your contributions, so that the project can stay under one steward and its licensing can evolve. It does not take away your right to use your own contributions in any way you like.
+Thank you for contributing to Aetia, created and maintained by SlightlyHappy ("the Maintainer"). This agreement clarifies the rights you grant in your contributions, so that the project can stay under one steward and its licensing can evolve. It does not take away your right to use your own contributions in any way you like.
 
-By opening a pull request against https://github.com/SlightlyHappy/DAG_Brain and ticking the CLA box in the pull request description, or by signing through the CLA Assistant bot if it is enabled, you accept these terms for that contribution and all your future contributions to the project.
+By opening a pull request against https://github.com/SlightlyHappy/Aetia and ticking the CLA box in the pull request description, or by signing through the CLA Assistant bot if it is enabled, you accept these terms for that contribution and all your future contributions to the project.
 
 1. **Definitions.** "Contribution" means any original work of authorship, including code, documentation, tests, data and designs, that you submit to the project. "You" means the individual submitting it.
 
@@ -18,4 +18,4 @@ By opening a pull request against https://github.com/SlightlyHappy/DAG_Brain and
 
 7. **No obligation.** The Maintainer is not required to use your Contribution. Contributions are provided "as is", without warranties of any kind.
 
-8. **Credit.** Contributors are acknowledged in the project's git history and release notes. Contributing does not grant any right to the "DAG Brain" or "SlightlyHappy" names or logo (see [TRADEMARKS.md](TRADEMARKS.md)).
+8. **Credit.** Contributors are acknowledged in the project's git history and release notes. Contributing does not grant any right to the "Aetia" or "SlightlyHappy" names or logo (see [TRADEMARKS.md](TRADEMARKS.md)).

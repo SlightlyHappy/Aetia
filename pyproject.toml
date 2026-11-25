@@ -1,7 +1,7 @@
 [project]
-name = "dag-brain"
-version = "0.4.0"
-description = "DAG Brain by SlightlyHappy: a self-hosted workspace for causal diagrams you can defend"
+name = "aetia"
+version = "0.5.0"
+description = "Aetia by SlightlyHappy: an open-source, formally validated workspace for causal inference, statistical estimation and research synthesis"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "AGPL-3.0-or-later" }
@@ -29,9 +29,10 @@ dev = ["pytest>=8.0"]
 testpaths = ["tests"]
 
 [project.scripts]
-dag-brain = "backend.main:run"
+aetia = "backend.main:run"
+aetia-mcp = "backend.mcp_server:serve_stdio"
 
 [project.urls]
-Homepage = "https://github.com/SlightlyHappy/DAG_Brain"
-Source = "https://github.com/SlightlyHappy/DAG_Brain"
-Issues = "https://github.com/SlightlyHappy/DAG_Brain/issues"
+Homepage = "https://github.com/SlightlyHappy/Aetia"
+Source = "https://github.com/SlightlyHappy/Aetia"
+Issues = "https://github.com/SlightlyHappy/Aetia/issues"

@@ -1,0 +1,30 @@
+{
+  "id": "statin_cvd_rwe",
+  "title": "Statin initiation and 5-year cardiovascular events (Clinical RWE)",
+  "discipline": "Clinical Medicine & Pharmacology",
+  "question": "What is the total causal effect of statin initiation on 5-year major adverse cardiovascular events (MACE) in primary-prevention electronic health records?",
+  "exposure": "Statin initiation",
+  "outcome": "5-year cardiovascular events",
+  "source": "Hernán MA, Robins JM. Using big data to emulate a target trial when a randomized trial is not available. Am J Epidemiol. 2016;183(8):758-764.",
+  "reference": {
+    "nodes": [
+      {"id": "baseline_ldl", "label": "Baseline LDL cholesterol", "role": "confounder"},
+      {"id": "age_comorbidities", "label": "Age and baseline comorbidities", "role": "confounder"},
+      {"id": "healthy_user", "label": "Healthy-user behavior (unmeasured)", "role": "latent", "observed": false},
+      {"id": "statin", "label": "Statin initiation", "role": "exposure"},
+      {"id": "followup_ldl", "label": "Follow-up LDL reduction", "role": "mediator"},
+      {"id": "mace", "label": "5-year cardiovascular events", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "baseline_ldl", "target": "statin"},
+      {"source": "baseline_ldl", "target": "mace"},
+      {"source": "age_comorbidities", "target": "statin"},
+      {"source": "age_comorbidities", "target": "mace"},
+      {"source": "healthy_user", "target": "statin"},
+      {"source": "healthy_user", "target": "mace"},
+      {"source": "statin", "target": "followup_ldl"},
+      {"source": "followup_ldl", "target": "mace"},
+      {"source": "statin", "target": "mace"}
+    ]
+  }
+}

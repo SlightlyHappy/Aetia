@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 import re
 import asyncio
@@ -100,6 +100,35 @@ def extract_pdf(path: str) -> Dict[str, Any]:
         "abstract": abstract,
         "text": text,
         "pages": len(reader.pages),
+    }
+
+
+def verify_verbatim_quote(quote: str, source_text: str, min_overlap: float = 0.85) -> Dict[str, Any]:
+    """Programmatically verify that an AI-extracted quote actually appears in a
+    paper's abstract or PDF text (anti-hallucination evidence grounding gate)."""
+    import difflib
+
+    q_clean = re.sub(r"\s+", " ", (quote or "").strip()).lower()
+    s_clean = re.sub(r"\s+", " ", (source_text or "").strip()).lower()
+    if len(q_clean) < 12 or not s_clean:
+        return {"verified": False, "score": 0.0, "reason": "Quote too short or source text empty."}
+    if q_clean in s_clean:
+        return {"verified": True, "score": 1.0, "match_type": "exact"}
+    # Sliding-window fuzzy match for minor PDF line-break/OCR differences
+    q_len = len(q_clean)
+    best = 0.0
+    step = max(10, q_len // 4)
+    for start in range(0, max(1, len(s_clean) - q_len + 1), step):
+        window = s_clean[start : start + q_len + 20]
+        score = difflib.SequenceMatcher(None, q_clean, window).ratio()
+        if score > best:
+            best = score
+        if best >= min_overlap:
+            return {"verified": True, "score": round(best, 3), "match_type": "fuzzy"}
+    return {
+        "verified": False,
+        "score": round(best, 3),
+        "reason": "Quote could not be verified verbatim against the source text.",
     }
 
 
@@ -216,8 +245,8 @@ def reconstruct_openalex_abstract(
 
 async def _search_openalex(query: str, limit: int = 5) -> List[CitationSource]:
     settings = get_runtime_settings()
-    email = settings.get("scholarly_email", "researcher@dagbrain.org")
-    headers = {"User-Agent": f"DAG_Brain/0.2 (mailto:{email})"}
+    email = settings.get("scholarly_email", "researcher@aetia.org")
+    headers = {"User-Agent": f"Aetia/0.2 (mailto:{email})"}
     results: List[CitationSource] = []
     try:
         async with http_client(timeout=10.0, headers=headers) as client:
@@ -283,7 +312,7 @@ async def _search_core_ac_uk(query: str, limit: int = 5) -> List[CitationSource]
     """Queries CORE.ac.uk API v3 (world's largest open-access full-text aggregator)."""
     settings = get_runtime_settings()
     api_key = (settings.get("core_api_key") or "").strip()
-    headers = {"Accept": "application/json", "User-Agent": "DAG_Brain/0.2"}
+    headers = {"Accept": "application/json", "User-Agent": "Aetia/0.2"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
@@ -487,7 +516,7 @@ async def _search_google_scholar_and_s2(
         return results
 
     # Fallback: Semantic Scholar Graph API (powers scholarly search with direct Google Scholar links)
-    headers = {"User-Agent": "DAG_Brain/0.2"}
+    headers = {"User-Agent": "Aetia/0.2"}
     if s2_key:
         headers["x-api-key"] = s2_key
     try:

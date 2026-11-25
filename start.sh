@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 set -e
 cd "$(dirname "$0")"
 
 echo "============================================================================"
-echo "  DAG Brain - self-hosted launcher"
+echo "  Aetia - self-hosted launcher"
 echo "============================================================================"
 
 if [ ! -f ".env" ] && [ -f ".env.example" ]; then
@@ -39,5 +39,5 @@ if ! .venv/bin/python -m backend.check_env; then
     exit 1
 fi
 
-echo "[START] Launching DAG Brain on http://127.0.0.1:8000 ..."
+echo "[START] Launching Aetia on http://127.0.0.1:8000 ..."
 .venv/bin/python -m backend.main --open

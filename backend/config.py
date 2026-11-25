@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 import os
 import json
@@ -100,7 +100,7 @@ def get_runtime_settings() -> Dict[str, Any]:
         "searxng_base_url": os.getenv("SEARXNG_BASE_URL", ""),
         "ezproxy_prefix": os.getenv("EZPROXY_PREFIX", ""),
         "offline_mode": os.getenv("OFFLINE_MODE", "").strip().lower() in ("1", "true", "yes", "on"),
-        "scholarly_email": os.getenv("SCHOLARLY_CONTACT_EMAIL", "researcher@dagbrain.org"),
+        "scholarly_email": os.getenv("SCHOLARLY_CONTACT_EMAIL", "researcher@aetia.org"),
     }
     if SETTINGS_FILE.exists():
         try:

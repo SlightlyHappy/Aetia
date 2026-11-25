@@ -1,0 +1,30 @@
+{
+  "id": "people_analytics_pay_equity",
+  "title": "Gender pay equity and post-hire job level mediation (People Analytics)",
+  "discipline": "People Analytics, HR & Organizational Science",
+  "question": "What is the total causal effect of employee gender on total compensation in a corporate HR dataset, accounting for pre-hire experience and recognizing post-hire promotion level as a mediator?",
+  "exposure": "Employee gender",
+  "outcome": "Total compensation",
+  "source": "Pearl J, Glymour M, Jewell NP. Causal Inference in Statistics: A Primer (2016); adapted to corporate pay-equity mediation/collider auditing.",
+  "reference": {
+    "nodes": [
+      {"id": "gender", "label": "Employee gender", "role": "exposure"},
+      {"id": "prehire_experience", "label": "Pre-hire experience and degree", "role": "confounder"},
+      {"id": "job_family", "label": "Initial job family", "role": "confounder"},
+      {"id": "promotion_level", "label": "Post-hire promotion level", "role": "mediator"},
+      {"id": "performance_rating", "label": "Annual performance rating", "role": "mediator"},
+      {"id": "compensation", "label": "Total compensation", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "prehire_experience", "target": "job_family"},
+      {"source": "prehire_experience", "target": "compensation"},
+      {"source": "job_family", "target": "compensation"},
+      {"source": "gender", "target": "promotion_level"},
+      {"source": "gender", "target": "performance_rating"},
+      {"source": "gender", "target": "compensation"},
+      {"source": "performance_rating", "target": "promotion_level"},
+      {"source": "promotion_level", "target": "compensation"},
+      {"source": "performance_rating", "target": "compensation"}
+    ]
+  }
+}

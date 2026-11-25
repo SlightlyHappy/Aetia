@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 from typing import List
 from .schemas import (
@@ -313,7 +313,7 @@ To address potential unmeasured baseline confounding ($U$), *Circadian Polygenic
                 role="assistant",
                 agent_mode="socratic",
                 content=(
-                    "Welcome to **DAG_Brain Causal Studio**! I've loaded your **Sleep Deprivation & Cognitive Performance** model.\n\n"
+                    "Welcome to **Aetia Causal Studio**! I've loaded your **Sleep Deprivation & Cognitive Performance** model.\n\n"
                     "Notice in the **Causal Diagnostics Banner** that **Paid Night/Shift Work** currently leaves an **unblocked backdoor path** (`Chronic Sleep Deprivation <- Paid Night/Shift Work -> Academic & Cognitive Performance`), because only *Baseline Psychosocial Stress* is currently marked as `Adjusted`.\n\n"
                     "You can:\n"
                     "1. Click **Paid Night/Shift Work** on the canvas and toggle **Condition / Adjust for Variable**, or click **Apply Minimal Adjustment Set** in the top banner.\n"
@@ -469,4 +469,172 @@ To address potential unmeasured baseline confounding ($U$), *Circadian Polygenic
         ],
     )
 
-    return [p1, p2]
+    # =========================================================================
+    # PROJECT 3: People Analytics / HR & Organizational Science
+    # =========================================================================
+    src_hoffman = CitationSource(
+        id="src_hoffman2020",
+        title="People Management Skills, Employee Attrition, and Manager Rewards: An Empirical Analysis",
+        authors=["Mitchell Hoffman", "Steven Tadelis"],
+        year=2021,
+        journal="Journal of Political Economy",
+        doi="10.1086/711409",
+        url="https://doi.org/10.1086/711409",
+        study_design="Longitudinal Cohort",
+        sample_size="N = 10,000+ high-tech employees",
+        key_finding="Stronger people-management skills causally reduce voluntary employee attrition by ~30–60% relative to manager fixed effects.",
+        stance="supporting",
+    )
+
+    p3_nodes = [
+        CausalNode(
+            id="baseline_engagement",
+            label="Baseline Team Engagement",
+            role="confounder",
+            adjusted=True,
+            time_index=0,
+            operationalization="Prior-year quarterly engagement survey score (t0)",
+            x=210.0,
+            y=80.0,
+        ),
+        CausalNode(
+            id="market_tightness",
+            label="Local Labor Market Tightness",
+            role="competing_exposure",
+            adjusted=False,
+            time_index=0,
+            operationalization="Regional job-openings-to-unemployment ratio (precision variable)",
+            x=560.0,
+            y=80.0,
+        ),
+        CausalNode(
+            id="manager_coaching",
+            label="Structured Manager Coaching",
+            role="exposure",
+            time_index=1,
+            operationalization="Completion of 8-week people-management coaching program",
+            x=210.0,
+            y=230.0,
+        ),
+        CausalNode(
+            id="psych_safety",
+            label="Role Clarity & Psych Safety",
+            role="mediator",
+            time_index=2,
+            operationalization="Mid-year team psychological safety & career-path score",
+            x=440.0,
+            y=230.0,
+        ),
+        CausalNode(
+            id="voluntary_attrition",
+            label="12-Month Voluntary Attrition",
+            role="outcome",
+            time_index=3,
+            operationalization="Binary voluntary exit within 12 months post-program",
+            x=680.0,
+            y=230.0,
+        ),
+        CausalNode(
+            id="pulse_response",
+            label="Optional Pulse Survey Response",
+            role="collider",
+            time_index=3,
+            operationalization="Whether employee completed the optional post-program survey",
+            x=440.0,
+            y=380.0,
+        ),
+    ]
+
+    p3_edges = [
+        CausalEdge(
+            source="baseline_engagement",
+            target="manager_coaching",
+            evidence_class="empirical_association",
+            mechanism="Struggling teams are prioritized for coaching enrollment",
+            effect_direction="negative",
+            citation_ids=["src_hoffman2020"],
+        ),
+        CausalEdge(
+            source="baseline_engagement",
+            target="voluntary_attrition",
+            evidence_class="empirical_association",
+            mechanism="Disengaged teams have higher baseline quit rates",
+            effect_direction="negative",
+            citation_ids=["src_hoffman2020"],
+        ),
+        CausalEdge(
+            source="market_tightness",
+            target="voluntary_attrition",
+            evidence_class="quasi_experimental",
+            mechanism="Abundant external job offers increase voluntary exits (precision variable for O(X,Y))",
+            effect_direction="positive",
+        ),
+        CausalEdge(
+            source="manager_coaching",
+            target="psych_safety",
+            evidence_class="quasi_experimental",
+            mechanism="1-on-1 feedback and career coaching strengthen psychological safety",
+            effect_direction="positive",
+            citation_ids=["src_hoffman2020"],
+        ),
+        CausalEdge(
+            source="psych_safety",
+            target="voluntary_attrition",
+            evidence_class="quasi_experimental",
+            mechanism="Higher psychological safety and growth clarity reduce voluntary turnover",
+            effect_direction="negative",
+            citation_ids=["src_hoffman2020"],
+        ),
+        CausalEdge(
+            source="manager_coaching",
+            target="pulse_response",
+            evidence_class="researcher_hypothesis",
+            mechanism="Coached managers actively encourage team survey completion",
+            effect_direction="positive",
+        ),
+        CausalEdge(
+            source="voluntary_attrition",
+            target="pulse_response",
+            evidence_class="researcher_hypothesis",
+            mechanism="Employees preparing to leave skip internal pulse surveys (selection/collider bias)",
+            effect_direction="negative",
+        ),
+    ]
+
+    p3 = ProjectState(
+        id="proj_people_analytics_attrition",
+        title="Manager Coaching & Employee Voluntary Attrition",
+        discipline="People Analytics, HR & Organizational Science",
+        research_question="What is the total causal effect of structured manager coaching on 12-month voluntary employee attrition?",
+        target_population="Full-time corporate knowledge workers across engineering and operations",
+        estimand_type="total_effect",
+        citation_style="apa",
+        notebook_markdown=(
+            "# People Analytics Protocol: Manager Coaching & Voluntary Attrition\n\n"
+            "## Causal Identification Highlights\n"
+            "- **Minimal Adjustment Set:** `{Baseline Team Engagement}` blocks confounding from non-random enrollment (Hoffman & Tadelis, 2021).\n"
+            "- **Optimal Minimum-Variance Set $O(X,Y)$:** `{Baseline Team Engagement, Local Labor Market Tightness}` adds the pure outcome predictor to tighten confidence intervals (Henckel et al., 2022).\n"
+            "- **Collider Trap:** Restricting analysis to respondents of the *Optional Pulse Survey* conditions on a collider (`Coaching -> Pulse Response <- Attrition`), inducing severe selection bias.\n"
+        ),
+        nodes=p3_nodes,
+        edges=p3_edges,
+        sources=[src_hoffman],
+        chat_history=[
+            ChatMessage(
+                role="assistant",
+                agent_mode="socratic",
+                content=(
+                    "Loaded the **People Analytics: Manager Coaching & Employee Voluntary Attrition** model.\n\n"
+                    "Notice two textbook HR analytics lessons encoded here:\n"
+                    "1. **Optimal vs. Minimal Adjustment:** `{Baseline Team Engagement}` is minimal, while `{Baseline Team Engagement, Local Labor Market Tightness}` is the **Henckel et al. (2022) Optimal Adjustment Set** (lower variance).\n"
+                    "2. **Survey Selection Collider:** Conditioning on `Optional Pulse Survey Response` opens a collider path between coaching and attrition."
+                ),
+                socratic_questions=[
+                    "Could recent compensation band adjustments confound both coaching enrollment and voluntary attrition?",
+                    "Should we estimate the Controlled Direct Effect holding Role Clarity fixed, or the Total Effect of coaching?",
+                ],
+            )
+        ],
+    )
+
+    return [p1, p2, p3]

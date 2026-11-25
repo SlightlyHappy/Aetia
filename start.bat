@@ -1,13 +1,13 @@
 @REM SPDX-License-Identifier: AGPL-3.0-or-later
-@REM Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+@REM Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 @REM Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 @echo off
 setlocal
-title DAG Brain
+title Aetia
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   DAG Brain - self-hosted launcher
+echo   Aetia - self-hosted launcher
 echo ============================================================================
 
 if not exist ".env" (
@@ -20,7 +20,7 @@ if not exist ".env" (
 REM Use the system Python only if it has every requirement at the right version.
 python -m backend.check_env >nul 2>nul
 if not errorlevel 1 (
-    echo [START] Launching DAG Brain on http://127.0.0.1:8000 ...
+    echo [START] Launching Aetia on http://127.0.0.1:8000 ...
     python -m backend.main --open
     goto :eof
 )
@@ -62,6 +62,6 @@ if errorlevel 1 (
     goto :eof
 )
 
-echo [START] Launching DAG Brain on http://127.0.0.1:8000 ...
+echo [START] Launching Aetia on http://127.0.0.1:8000 ...
 ".venv\Scripts\python.exe" -m backend.main --open
 pause

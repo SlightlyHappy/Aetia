@@ -1,0 +1,23 @@
+{
+  "id": "smoking_tar_cancer_frontdoor",
+  "title": "Smoking, lung tar deposits, and lung cancer (Front-Door)",
+  "discipline": "Epidemiology & Public Health",
+  "question": "What is the causal effect of cigarette smoking on lung cancer when an unmeasured genetic genotype confounds both smoking and cancer, but smoking acts strictly through lung tar accumulation?",
+  "exposure": "Cigarette smoking",
+  "outcome": "Lung cancer",
+  "source": "Pearl J. Causal diagrams for empirical research. Biometrika. 1995;82(4):669-688. Canonical front-door identification example.",
+  "reference": {
+    "nodes": [
+      {"id": "genotype", "label": "Unmeasured genotype", "role": "latent", "observed": false},
+      {"id": "smoking", "label": "Cigarette smoking", "role": "exposure"},
+      {"id": "tar", "label": "Lung tar deposits", "role": "mediator"},
+      {"id": "lung_cancer", "label": "Lung cancer", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "genotype", "target": "smoking"},
+      {"source": "genotype", "target": "lung_cancer"},
+      {"source": "smoking", "target": "tar"},
+      {"source": "tar", "target": "lung_cancer"}
+    ]
+  }
+}

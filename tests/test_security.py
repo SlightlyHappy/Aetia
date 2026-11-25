@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2026 SlightlyHappy. DAG Brain: https://github.com/SlightlyHappy/DAG_Brain
+# Copyright (C) 2026 SlightlyHappy. Aetia: https://github.com/SlightlyHappy/Aetia
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 """Sign-in gate, hosted-mode lockdown, rate limiting and security headers."""
 
@@ -124,9 +124,27 @@ def test_open_when_no_password_is_set(tmp_path, monkeypatch):
     from backend import database, main
 
     monkeypatch.setattr(database, "DB_PATH", tmp_path / "t2.sqlite")
+    monkeypatch.delenv("AETIA_PASSWORD", raising=False)
+    monkeypatch.delenv("AETIA_HOSTED", raising=False)
     monkeypatch.delenv("DAGBRAIN_PASSWORD", raising=False)
     monkeypatch.delenv("DAGBRAIN_HOSTED", raising=False)
     database.init_db()
     with TestClient(main.app, follow_redirects=False) as c:
         assert c.get("/api/projects").status_code == 200
         assert c.post("/api/settings", json={}).status_code != 403
+
+
+def test_aetia_env_vars_enable_auth_and_hosted(tmp_path, monkeypatch):
+    from backend import database, main
+
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "t3.sqlite")
+    monkeypatch.delenv("DAGBRAIN_PASSWORD", raising=False)
+    monkeypatch.delenv("DAGBRAIN_HOSTED", raising=False)
+    monkeypatch.setenv("AETIA_PASSWORD", "alpha-beta-gamma")
+    monkeypatch.setenv("AETIA_HOSTED", "1")
+    monkeypatch.setattr(security, "LIMITER", security.Limiter())
+    database.init_db()
+    with TestClient(main.app, follow_redirects=False) as c:
+        assert c.get("/api/projects").status_code == 401
+        assert c.post("/api/login", json={"password": "alpha-beta-gamma"}).status_code == 200
+        assert c.get("/api/projects").status_code == 200

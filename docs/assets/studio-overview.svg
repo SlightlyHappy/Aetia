@@ -36,7 +36,7 @@
     <circle cx="58" cy="26" r="5.5" fill="#10b981" />
 
     <!-- Topbar Brand & Controls -->
-    <text x="82" y="31" fill="#f8fafc" font-size="14" font-weight="800">DAG_Brain</text>
+    <text x="82" y="31" fill="#f8fafc" font-size="14" font-weight="800">Aetia</text>
     <rect x="164" y="17" width="84" height="20" rx="10" fill="rgba(59,130,246,0.18)" stroke="rgba(59,130,246,0.4)" />
     <text x="206" y="30" fill="#60a5fa" font-size="10" font-weight="700" text-anchor="middle">Causal Studio</text>
 

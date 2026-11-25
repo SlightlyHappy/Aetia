@@ -1,0 +1,25 @@
+{
+  "id": "m_bias_collider_trap",
+  "title": "Pre-exposure M-bias collider structure (Greenland, Pearl & Robins)",
+  "discipline": "Causal Inference & Epidemiology",
+  "question": "In a study where two independent unmeasured factors U1 and U2 cause a pre-exposure variable M, with U1 affecting exposure X and U2 affecting outcome Y, should an analyst adjust for M?",
+  "exposure": "Exposure X",
+  "outcome": "Outcome Y",
+  "source": "Greenland S, Pearl J, Robins JM. Causal diagrams for epidemiologic research. Epidemiology. 1999;10(1):37-48.",
+  "reference": {
+    "nodes": [
+      {"id": "u1", "label": "Unmeasured factor U1", "role": "latent", "observed": false},
+      {"id": "u2", "label": "Unmeasured factor U2", "role": "latent", "observed": false},
+      {"id": "m_collider", "label": "Pre-exposure collider M", "role": "collider"},
+      {"id": "exposure_x", "label": "Exposure X", "role": "exposure"},
+      {"id": "outcome_y", "label": "Outcome Y", "role": "outcome"}
+    ],
+    "edges": [
+      {"source": "u1", "target": "exposure_x"},
+      {"source": "u1", "target": "m_collider"},
+      {"source": "u2", "target": "m_collider"},
+      {"source": "u2", "target": "outcome_y"},
+      {"source": "exposure_x", "target": "outcome_y"}
+    ]
+  }
+}
