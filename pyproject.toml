@@ -1,6 +1,6 @@
 [project]
 name = "aetia"
-version = "0.5.0"
+version = "0.6.0"
 description = "Aetia by SlightlyHappy: an open-source, formally validated workspace for causal inference, statistical estimation and research synthesis"
 readme = "README.md"
 requires-python = ">=3.10"

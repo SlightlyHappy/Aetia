@@ -21,6 +21,7 @@ NodeRole = Literal[
     "confounder",
     "mediator",
     "collider",
+    "selection",
     "instrument",
     "effect_modifier",
     "competing_exposure",
@@ -77,6 +78,7 @@ class CausalNode(BaseModel):
     measurement_scale: str = "continuous"
     x: float = 250.0
     y: float = 200.0
+    group: str = ""
     notes: str = ""
 
 

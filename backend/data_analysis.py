@@ -294,6 +294,19 @@ def _aipw(y: np.ndarray, t: np.ndarray, Z: np.ndarray, binary_y: bool, folds: in
                 out[test] = mdl.predict(Zm[test])
     raw_range = (float(e_hat.min()), float(e_hat.max()))
     trimmed = int(np.sum((e_hat < trim) | (e_hat > 1 - trim)))
+    # 16-bin propensity overlap density histogram for treated vs control
+    edges = np.linspace(0.0, 1.0, 17)
+    h_t, _ = np.histogram(e_hat[t == 1], bins=edges, density=False)
+    h_c, _ = np.histogram(e_hat[t == 0], bins=edges, density=False)
+    n_t = max(int((t == 1).sum()), 1)
+    n_c = max(int((t == 0).sum()), 1)
+    hist_data = {
+        "bins": [round(float(b), 3) for b in edges],
+        "treated": [round(float(v) / n_t, 4) for v in h_t],
+        "control": [round(float(v) / n_c, 4) for v in h_c],
+        "n_treated": int((t == 1).sum()),
+        "n_control": int((t == 0).sum()),
+    }
     e = np.clip(e_hat, trim, 1 - trim)
     phi1 = m1 + t * (y - m1) / e
     phi0 = m0 + (1 - t) * (y - m0) / (1 - e)
@@ -304,7 +317,14 @@ def _aipw(y: np.ndarray, t: np.ndarray, Z: np.ndarray, binary_y: bool, folds: in
     out: Dict[str, Any] = {
         "estimate": ate, "se": se, "ci_low": ate - 1.96 * se, "ci_high": ate + 1.96 * se,
         "mean_treated_potential": mu1, "mean_control_potential": mu0,
-        "overlap": {"propensity_min": raw_range[0], "propensity_max": raw_range[1], "clipped_units": trimmed, "clip_at": trim},
+        "overlap": {
+            "propensity_min": raw_range[0],
+            "propensity_max": raw_range[1],
+            "clipped_units": trimmed,
+            "clip_at": trim,
+            "hist": hist_data,
+        },
+        "_psi": psi,
     }
     if binary_y and mu0 > 0 and mu1 > 0:
         # Delta-method CI for log risk ratio from the influence functions.
@@ -390,8 +410,10 @@ def estimate_effect(
     result["estimators"]["regression"] = reg
 
     # 2. Double machine learning.
+    psi_vec = None
     if binary_x:
         aipw = _aipw(yv, xv.astype(int), Z, binary_y)
+        psi_vec = aipw.pop("_psi", None)
         aipw["label"] = "AIPW with cross-fitted gradient boosting (double machine learning)"
         aipw["meaning"] = "Average treatment effect: mean outcome if everyone were exposed minus if no one were."
         result["estimators"]["dml"] = aipw
@@ -429,6 +451,10 @@ def estimate_effect(
     # 4. Cinelli & Hazlett (2020) omitted-variable sensitivity & covariate benchmarking.
     result["sensitivity_ovb"] = cinelli_hazlett_sensitivity(
         yv, xv, Z, adjustment_labels=list(adjustment)
+    )
+    # 5. Heterogeneous Treatment Effects (CATE) across observed pre-treatment covariates.
+    result["cate_subgroups"] = estimate_cate_subgroups(
+        sub, mapping, x, y, adjustment, psi_vec=psi_vec, binary_x=binary_x
     )
     return result
 
@@ -520,6 +546,21 @@ def cinelli_hazlett_sensitivity(
                 "survives_2x": (est - sign * b2) * est > 0,
             })
 
+    # Analytical 2D sensitivity contour curves (r2_dz -> r2_yz) for zero effect & significance
+    def _contour_points(f_target: float) -> List[List[float]]:
+        if f_target <= 0:
+            return []
+        pts: List[List[float]] = []
+        for k in range(1, 50):
+            r2_dz = k * 0.015
+            if r2_dz >= 0.76:
+                break
+            # bf = sqrt(r2_yz * r2_dz / (1 - r2_dz)) = f_target => r2_yz = f_target^2 * (1 - r2_dz) / r2_dz
+            r2_yz = (f_target ** 2) * (1.0 - r2_dz) / r2_dz
+            if 0.0 <= r2_yz <= 0.75:
+                pts.append([round(r2_dz, 4), round(r2_yz, 4)])
+        return pts
+
     return {
         "partial_r2_yd_x": round(r2_yd_x, 5),
         "rv_q1": round(rv_q1, 4),
@@ -528,6 +569,8 @@ def cinelli_hazlett_sensitivity(
         "dof": dof,
         "alpha": alpha,
         "benchmarks": benchmarks,
+        "null_contour": _contour_points(f_val),
+        "sig_contour": _contour_points(fq_alpha),
         "meaning": (
             f"An unobserved confounder would need to explain at least {rv_q1 * 100:.1f}% of the residual variance "
             f"of both exposure and outcome (RV_q=1) to reduce the point estimate to zero, or {rv_q1_alpha * 100:.1f}% "
@@ -754,4 +797,231 @@ def estimate_frontdoor(
             "No unmeasured confounding between X and M.",
             "Every back-door path from M to Y is blocked by X.",
         ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Heterogeneous Treatment Effects (CATE / Subgroup Analysis via DR-Learner)
+# ---------------------------------------------------------------------------
+
+
+def estimate_cate_subgroups(
+    sub_df: pd.DataFrame,
+    mapping: Dict[str, str],
+    x: str,
+    y: str,
+    adjustment: Sequence[str],
+    psi_vec: Optional[np.ndarray] = None,
+    binary_x: bool = False,
+) -> Dict[str, Any]:
+    """Compute subgroup Conditional Average Treatment Effects (CATE) across each
+    observed pre-treatment variable in the adjustment set.
+
+    For binary exposures with cross-fitted AIPW doubly-robust pseudo-outcomes psi_i
+    (DR-Learner; Kennedy 2023), the subgroup CATE is E[psi_i | G = g] with exact
+    influence-function standard errors and a two-sample Wald heterogeneity test.
+    For continuous exposures, stratified HC3 regression within each stratum is used.
+    """
+    if not adjustment or len(sub_df) < 80:
+        return {"groups": [], "method": "none", "note": "Add pre-treatment adjustment covariates to probe effect heterogeneity."}
+
+    xv = _numeric(sub_df, mapping[x])
+    yv = _numeric(sub_df, mapping[y])
+    Z_all = _design(sub_df, [mapping[a] for a in adjustment])
+    groups: List[Dict[str, Any]] = []
+
+    for mod_id in adjustment[:5]:
+        col = mapping[mod_id]
+        s = sub_df[col]
+        kind = column_kind(s)
+        strata: List[tuple[str, np.ndarray]] = []
+        if kind == "binary":
+            vals = sorted(s.dropna().unique().tolist(), key=str)
+            if len(vals) == 2:
+                strata = [(f"{vals[0]}", (s == vals[0]).to_numpy()), (f"{vals[1]}", (s == vals[1]).to_numpy())]
+        elif kind == "continuous":
+            num = _numeric(sub_df, col)
+            med = float(np.nanmedian(num))
+            strata = [(f"Low (≤ {med:.2f})", num <= med), (f"High (> {med:.2f})", num > med)]
+        else:
+            top_vals = s.value_counts().head(3).index.tolist()
+            strata = [(str(v), (s == v).to_numpy()) for v in top_vals]
+
+        stratum_rows = []
+        for s_label, mask in strata:
+            n_g = int(mask.sum())
+            if n_g < 25:
+                continue
+            if binary_x and psi_vec is not None:
+                vals_g = psi_vec[mask]
+                est_g = float(vals_g.mean())
+                se_g = float(vals_g.std(ddof=1) / math.sqrt(n_g))
+            else:
+                Xg = np.column_stack([xv[mask], Z_all[mask]]) if Z_all.size else xv[mask].reshape(-1, 1)
+                ols_g = _ols_hc3(yv[mask], Xg)
+                est_g, se_g = ols_g["estimate"], ols_g["se"]
+            stratum_rows.append({
+                "stratum": s_label,
+                "n": n_g,
+                "estimate": est_g,
+                "se": se_g,
+                "ci_low": est_g - 1.96 * se_g,
+                "ci_high": est_g + 1.96 * se_g,
+            })
+
+        if len(stratum_rows) >= 2:
+            # Wald test of heterogeneity between highest and lowest stratum
+            a, b = stratum_rows[0], stratum_rows[-1]
+            se_diff = math.sqrt(a["se"] ** 2 + b["se"] ** 2)
+            z_het = abs(b["estimate"] - a["estimate"]) / se_diff if se_diff > 1e-12 else 0.0
+            p_het = float(2 * stats.norm.sf(z_het))
+            groups.append({
+                "modifier_id": mod_id,
+                "modifier_column": col,
+                "strata": stratum_rows,
+                "diff": round(b["estimate"] - a["estimate"], 4),
+                "p_heterogeneity": p_het,
+                "heterogeneous": p_het < 0.05,
+            })
+
+    return {
+        "method": "dr_learner_aipw" if (binary_x and psi_vec is not None) else "stratified_hc3",
+        "label": (
+            "Cross-fitted DR-Learner subgroup CATE (Kennedy 2023)"
+            if (binary_x and psi_vec is not None)
+            else "Stratified HC3 subgroup CATE"
+        ),
+        "groups": groups,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Synthetic Cohort Simulator from Active DAG (Known Ground-Truth SCM)
+# ---------------------------------------------------------------------------
+
+
+def simulate_dag_dataset(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    n: int = 2500,
+    seed: int = 2026,
+    unmeasured_strength: float = 0.7,
+) -> Dict[str, Any]:
+    """Simulate a realistic synthetic cohort directly from the active DAG's
+    structural equations, keeping latent variables hidden and returning the
+    exact ground-truth causal effect for verification and interactive demos."""
+    import networkx as nx
+    from . import causal_core as cc
+
+    n = max(200, min(int(n), 20000))
+    rng = np.random.default_rng(seed)
+
+    node_map = {nd.id: nd for nd in nodes}
+    directed, bidirected = [], []
+    edge_meta: Dict[tuple[str, str], Any] = {}
+    for e in edges:
+        if not getattr(e, "approved_by_researcher", True):
+            continue
+        if e.source not in node_map or e.target not in node_map:
+            continue
+        if getattr(e, "edge_type", "directed") == "bidirected":
+            bidirected.append((e.source, e.target))
+        else:
+            directed.append((e.source, e.target))
+            edge_meta[(e.source, e.target)] = e
+
+    latent = {nd.id for nd in nodes if not nd.observed or nd.role == "latent"}
+    cg = cc.build_graph([nd.id for nd in nodes], directed, bidirected, latent)
+    if not cg.is_dag():
+        raise ValueError("Cannot simulate data from a graph containing a cycle.")
+
+    order = list(nx.topological_sort(cg.G))
+    x_id = next((nd.id for nd in nodes if nd.role == "exposure"), None)
+    y_id = next((nd.id for nd in nodes if nd.role == "outcome"), None)
+
+    def _is_binary_node(nid: str) -> bool:
+        nd = node_map.get(nid)
+        if not nd:
+            return False
+        if nd.measurement_scale == "binary":
+            return True
+        if nd.role in ("collider", "selection"):
+            return True
+        lbl = nd.label.lower()
+        return any(w in lbl for w in ("attrition", "mortality", "visit", "survey", "coaching", "policy", "initiation", "smoking"))
+
+    binary_flags = {nid: _is_binary_node(nid) for nid in order}
+    coefs: Dict[tuple[str, str], float] = {}
+    for u, v in cg.G.edges():
+        if u in cg.latent:
+            coefs[(u, v)] = float(unmeasured_strength)
+        else:
+            em = edge_meta.get((u, v))
+            d_sign = getattr(em, "effect_direction", "unknown") if em else "unknown"
+            if d_sign == "negative":
+                coefs[(u, v)] = -0.60
+            elif d_sign == "positive":
+                coefs[(u, v)] = 0.65
+            else:
+                coefs[(u, v)] = 0.50
+
+    # Pick one pre-treatment confounder/modifier for realistic effect heterogeneity on Y
+    mod_id = next(
+        (nd.id for nd in nodes if nd.role in ("confounder", "effect_modifier") and nd.observed and nd.id not in (x_id, y_id)),
+        None,
+    )
+
+    def _forward(intervene_x: Optional[float] = None, noise_map: Optional[Dict[str, np.ndarray]] = None) -> Dict[str, np.ndarray]:
+        vals: Dict[str, np.ndarray] = {}
+        for nid in order:
+            eps = noise_map[nid] if noise_map is not None else rng.normal(0.0, 1.0, size=n)
+            if intervene_x is not None and nid == x_id:
+                vals[nid] = np.full(n, float(intervene_x), dtype=float)
+                continue
+            parents = list(cg.G.predecessors(nid))
+            eta = np.zeros(n, dtype=float)
+            for p in parents:
+                w = coefs[(p, nid)]
+                em = edge_meta.get((p, nid))
+                if em and getattr(em, "effect_direction", "") == "non_linear":
+                    eta += w * np.tanh(vals[p]) + 0.2 * (vals[p] ** 2 - 1.0)
+                else:
+                    eta += w * vals[p]
+            # Subtle CATE interaction on outcome Y when both exposure and modifier exist
+            if nid == y_id and x_id in vals and mod_id in vals:
+                eta += 0.35 * vals[x_id] * (vals[mod_id] > 0).astype(float)
+            if binary_flags.get(nid, False):
+                prob = 1.0 / (1.0 + np.exp(-np.clip(eta - 0.3, -8.0, 8.0)))
+                u_draw = noise_map[f"{nid}__u"] if noise_map is not None else rng.uniform(0.0, 1.0, size=n)
+                vals[nid] = (u_draw < prob).astype(float)
+            else:
+                vals[nid] = eta + 0.8 * eps
+        return vals
+
+    # Common random numbers so interventional ground truth has near-zero Monte Carlo noise
+    noise_bank: Dict[str, np.ndarray] = {}
+    for nid in order:
+        noise_bank[nid] = rng.normal(0.0, 1.0, size=n)
+        if binary_flags.get(nid, False):
+            noise_bank[f"{nid}__u"] = rng.uniform(0.0, 1.0, size=n)
+
+    obs_vals = _forward(intervene_x=None, noise_map=noise_bank)
+    true_ate = None
+    if x_id and y_id:
+        y1 = _forward(intervene_x=1.0, noise_map=noise_bank)[y_id]
+        y0 = _forward(intervene_x=0.0, noise_map=noise_bank)[y_id]
+        true_ate = float(np.mean(y1 - y0))
+
+    # Keep only observed columns in the generated CSV (latent nodes stay unobserved)
+    df = pd.DataFrame({
+        nd.id: (obs_vals[nd.id].astype(int) if binary_flags.get(nd.id, False) else np.round(obs_vals[nd.id], 4))
+        for nd in nodes
+        if nd.observed and nd.role != "latent" and nd.id in obs_vals
+    })
+    return {
+        "df": df,
+        "true_ate": true_ate,
+        "n_rows": len(df),
+        "latent_omitted": sorted(latent),
+        "binary_columns": [c for c in df.columns if binary_flags.get(c, False)],
     }

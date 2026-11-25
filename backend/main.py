@@ -780,6 +780,84 @@ async def api_import_dagitty(request: Request) -> JSONResponse:
     return JSONResponse(_enrich_project_response(proj))
 
 
+async def api_import_edge_table(request: Request) -> JSONResponse:
+    """Import a CSV/TSV spreadsheet table of variables and pathways."""
+    project_id = request.path_params["project_id"]
+    proj = get_project(project_id)
+    if not proj:
+        return _not_found()
+    data = await request.json()
+    table_text = data.get("table_text", "")
+    nodes, edges = CausalEngine.parse_edge_table(table_text)
+    if not nodes:
+        return JSONResponse(
+            {"detail": "Could not parse any rows. Include a header with at least 'source,target'."},
+            status_code=400,
+        )
+    proj.nodes = nodes
+    proj.edges = edges
+    proj.record_version("researcher", "Imported CSV/TSV edge table")
+    proj.audit_log.insert(
+        0,
+        AuditLogEntry(
+            actor="researcher",
+            action="Imported pathway table",
+            details=f"Parsed {len(nodes)} variables and {len(edges)} arrows from CSV/TSV.",
+            graph_version=proj.graph_version,
+        ),
+    )
+    save_project(proj)
+    return JSONResponse(_enrich_project_response(proj))
+
+
+async def api_simulate_dataset(request: Request) -> JSONResponse:
+    """Simulate a synthetic cohort directly from the active DAG with known ground-truth ATE."""
+    proj = get_project(request.path_params["project_id"])
+    if not proj:
+        return _not_found()
+    body = await request.json() if request.headers.get("content-length") not in (None, "0") else {}
+    n_rows = int(body.get("n", 2500))
+    seed = int(body.get("seed", 2026))
+    try:
+        sim = await run_heavy(da.simulate_dag_dataset, proj.nodes, proj.edges, n=n_rows, seed=seed)
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    df = sim["df"]
+    folder = UPLOAD_DIR / proj.id / "data"
+    folder.mkdir(parents=True, exist_ok=True)
+    fname = f"synthetic_{proj.id}_{n_rows}.csv"
+    path = folder / _safe_name(fname)
+    df.to_csv(path, index=False)
+    meta = DatasetMeta(
+        filename=f"{fname} (synthetic truth ATE ≈ {sim['true_ate']:.3f})" if sim["true_ate"] is not None else fname,
+        path=_safe_name(fname),
+        n_rows=len(df),
+        columns=await run_heavy(da.profile, df),
+        mapping=da.auto_map(proj.nodes, list(df.columns)),
+    )
+    proj.datasets = [meta]
+    proj.audit_log.insert(
+        0,
+        AuditLogEntry(
+            actor="researcher",
+            action="Simulated synthetic cohort from DAG",
+            details=(
+                f"n={len(df)}, seed={seed}, {len(df.columns)} observed columns"
+                + (f", ground-truth total effect ≈ {sim['true_ate']:.4f}" if sim["true_ate"] is not None else "")
+            ),
+            graph_version=proj.graph_version,
+        ),
+    )
+    save_project(proj)
+    out = _enrich_project_response(proj)
+    out["simulation"] = {
+        "true_ate": sim["true_ate"],
+        "n_rows": sim["n_rows"],
+        "latent_omitted": sim["latent_omitted"],
+    }
+    return JSONResponse(out)
+
+
 async def api_search_literature(request: Request) -> JSONResponse:
     q = (request.query_params.get("q") or "").strip()
     limit = int(request.query_params.get("limit", "8"))
@@ -1223,6 +1301,8 @@ routes = [
     Route("/api/projects/{project_id}/lab-briefing", api_generate_lab_briefing, methods=["POST"]),
     Route("/api/projects/{project_id}/export", api_export_project, methods=["GET"]),
     Route("/api/projects/{project_id}/import-dagitty", api_import_dagitty, methods=["POST"]),
+    Route("/api/projects/{project_id}/import-table", api_import_edge_table, methods=["POST"]),
+    Route("/api/projects/{project_id}/datasets/simulate", api_simulate_dataset, methods=["POST"]),
     Route("/api/projects/{project_id}/drafts", api_draft_dag, methods=["POST"]),
     Route("/api/projects/{project_id}/evaluate", api_evaluate, methods=["POST"]),
     Route("/api/projects/{project_id}/staged/{source_id}/decide", api_decide_staged, methods=["POST"]),

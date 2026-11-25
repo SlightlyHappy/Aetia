@@ -50,6 +50,7 @@ const ROLE_LABELS = {
   confounder: "Confounder",
   mediator: "Mediator",
   collider: "Collider",
+  selection: "Selection (S = 1)",
   instrument: "Instrument",
   effect_modifier: "Modifier",
   competing_exposure: "Competing exposure",
@@ -1332,11 +1333,11 @@ function renderCanvas() {
     title.textContent = node.operationalization ? `${node.label}\n${node.operationalization}` : node.label;
     g.appendChild(title);
     g.appendChild(svgEl("rect", { x: -7, y: -7, width: NODE_W + 14, height: NODE_H + 14, rx: 13 }, "node-ring"));
-    if (node.adjusted) g.appendChild(svgEl("rect", { x: -4, y: -4, width: NODE_W + 8, height: NODE_H + 8, rx: 10 }, "node-adjust"));
-    g.appendChild(svgEl("rect", { width: NODE_W, height: NODE_H, rx: 7 }, "node-body"));
+    if (node.adjusted || node.role === "selection") g.appendChild(svgEl("rect", { x: -4, y: -4, width: NODE_W + 8, height: NODE_H + 8, rx: node.role === "selection" ? 2 : 10 }, "node-adjust"));
+    g.appendChild(svgEl("rect", { width: NODE_W, height: NODE_H, rx: node.role === "selection" ? 2 : 7 }, "node-body"));
     g.appendChild(svgEl("circle", { cx: 13, cy: 16, r: 3 }, "node-dot"));
     const roleText = svgEl("text", { x: 21, y: 19.5 }, "node-role");
-    roleText.textContent = ROLE_LABELS[role] + (node.adjusted ? ", adjusted" : "");
+    roleText.textContent = ROLE_LABELS[role] + (node.adjusted ? ", adjusted" : "") + (node.group ? ` · ${node.group}` : "");
     const timeText = svgEl("text", { x: NODE_W - 10, y: 19.5, "text-anchor": "end" }, "node-time");
     timeText.textContent = `t${SUBSCRIPTS[node.time_index] ?? node.time_index}`;
     g.append(roleText, timeText);
@@ -1639,6 +1640,7 @@ function renderInspector() {
               ${option("confounder", "Confounder", node.role)}
               ${option("mediator", "Mediator", node.role)}
               ${option("collider", "Collider", node.role)}
+              ${option("selection", "Selection (S = 1, boxed)", node.role)}
               ${option("instrument", "Instrument", node.role)}
               ${option("effect_modifier", "Effect modifier", node.role)}
               ${option("competing_exposure", "Competing exposure", node.role)}
@@ -1655,6 +1657,10 @@ function renderInspector() {
               ${option(3, "t₃ outcome", node.time_index)}
             </select>
           </div>
+        </div>
+        <div class="field">
+          <label for="inspNodeGroup">Variable group (optional)</label>
+          <input type="text" id="inspNodeGroup" class="input" value="${escapeHtml(node.group || "")}" placeholder="e.g. Demographics, Comorbidities, HR Baseline" />
         </div>
         <div class="field">
           <label for="inspNodeOp">How it is measured</label>
@@ -1682,6 +1688,7 @@ function renderInspector() {
       node.observed = node.role !== "latent";
       if (!node.observed) node.adjusted = false;
       node.time_index = Number($("inspNodeTime").value);
+      node.group = ($("inspNodeGroup")?.value || "").trim();
       node.operationalization = $("inspNodeOp").value.trim();
       await saveCurrentProject("Updated node", `Updated variable '${node.label}'`).then(() => toast("Variable saved")).catch(() => {});
     };
@@ -2470,6 +2477,9 @@ function bindUIEvents() {
 
   // Dataset upload
   $("btnUploadCsv").onclick = () => $("csvFileInput").click();
+  if ($("btnSimulateCsv")) {
+    $("btnSimulateCsv").onclick = runSimulateCohort;
+  }
   $("csvFileInput").addEventListener("change", async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";
@@ -2772,6 +2782,34 @@ function bindUIEvents() {
       setLoading(btn, false);
     }
   };
+  if ($("btnImportTable")) {
+    $("btnImportTable").onclick = async () => {
+      if (!state.currentProject) return;
+      const code = $("exportCodeBox").value.trim();
+      if (!code) {
+        $("exportCodeBox").value = "source,target,source_role,target_role,mechanism\nBaseline Risk,Treatment,confounder,exposure,Confounding by indication\nBaseline Risk,Outcome,confounder,outcome,Baseline prognosis\nTreatment,Outcome,exposure,outcome,Direct causal effect";
+        toast("Pasted a sample CSV pathway table — edit or paste yours, then click Import CSV table again");
+        return;
+      }
+      const snap = graphSnapshot();
+      const btn = $("btnImportTable");
+      setLoading(btn, true);
+      try {
+        const updated = await api(`/api/projects/${state.currentProject.id}/import-table`, {
+          method: "POST",
+          body: JSON.stringify({ table_text: code }),
+        });
+        setProjectState(updated);
+        closeDialog("exportModal");
+        requestAnimationFrame(fitView);
+        offerUndo("Pathway CSV table imported", snap, "Restored graph from before the import");
+      } catch (err) {
+        reportError("CSV table import failed", err);
+      } finally {
+        setLoading(btn, false);
+      }
+    };
+  }
 
   // Worldviews
   $("btnSignOut").onclick = async () => {
@@ -3085,6 +3123,30 @@ function fmtP(p) {
   return p < 0.001 ? "< 0.001" : p.toFixed(3);
 }
 
+async function runSimulateCohort() {
+  if (!state.currentProject) return;
+  const btn = $("btnSimulateCsv");
+  if (btn) setLoading(btn, true);
+  try {
+    const updated = await api(`/api/projects/${state.currentProject.id}/datasets/simulate`, {
+      method: "POST",
+      body: JSON.stringify({ n: 2500, seed: 2026 }),
+    });
+    state.dataResults = { implications: null, estimate: null, iv: null, frontdoor: null };
+    setProjectState(updated);
+    const sim = updated.simulation || {};
+    toast(
+      sim.true_ate != null
+        ? `Simulated n=${sim.n_rows} cohort (known true effect ≈ ${sim.true_ate.toFixed(3)})`
+        : `Simulated n=${sim.n_rows} synthetic cohort from DAG`
+    );
+  } catch (err) {
+    reportError("Could not simulate synthetic cohort", err);
+  } finally {
+    if (btn) setLoading(btn, false);
+  }
+}
+
 function renderDataView() {
   const proj = state.currentProject;
   if (!proj) return;
@@ -3094,9 +3156,15 @@ function renderDataView() {
     el.innerHTML = `
       <div class="empty-data">
         <p class="empty-title">Bring data to the graph</p>
-        <p class="empty-body">Upload a CSV with one column per measured variable. The app then (1) tests every conditional independence your graph implies, which can reveal a missing arrow or a wrong assumption, and (2) estimates the effect using only an adjustment set the engine has certified as valid, with regression and double machine learning, plus an E-value for sensitivity to unmeasured confounding.</p>
-        <p class="empty-body">The file is stored in this project's data folder and never sent anywhere.</p>
+        <p class="empty-body">Upload a CSV with one column per measured variable, or generate a 2,500-row synthetic cohort directly from this DAG with a known ground-truth causal effect. Then test every implied independence (GCM / partial correlation) and estimate the effect with HC3 regression, cross-fitted Double ML (AIPW/PLM), 2SLS IV, Front-Door, CATE subgroup analysis, E-values, and Cinelli–Hazlett sensitivity contours.</p>
+        <p class="empty-body">Files stay on this machine and are never sent anywhere.</p>
+        <div class="data-actions" style="margin-top:12px">
+          <button id="btnSimulateEmpty" class="btn btn-primary btn-sm" type="button">${icon("sparkle")}Simulate synthetic cohort (n = 2,500)</button>
+          <button id="btnUploadEmpty" class="btn btn-secondary btn-sm" type="button">${icon("upload")}Upload CSV</button>
+        </div>
       </div>`;
+    $("btnSimulateEmpty").onclick = runSimulateCohort;
+    $("btnUploadEmpty").onclick = () => $("csvFileInput").click();
     return;
   }
   const cols = ds.columns.map((c) => c.name);
@@ -3309,9 +3377,110 @@ function estimateHtml(r) {
       </div>` : ""}
     </div>
     ${forestHtml(Object.values(est).map((e) => ({ name: e.label.split(" (")[0].split(",")[0], estimate: e.estimate, ci_low: e.ci_low, ci_high: e.ci_high })))}
+    <div class="diag-plots-grid">
+      ${(est.dml && est.dml.overlap && est.dml.overlap.hist) ? overlapPlotHtml(est.dml.overlap) : ""}
+      ${ovb ? contourPlotHtml(ovb) : ""}
+    </div>
     ${ovbBench}
+    ${r.cate_subgroups && (r.cate_subgroups.groups || []).length ? cateHtml(r.cate_subgroups) : ""}
     <p class="muted" style="margin-top:12px">These numbers are causal only under these assumptions:</p>
     <ul class="assumption-list">${(r.assumptions || []).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>`;
+}
+
+function overlapPlotHtml(overlap) {
+  const h = overlap.hist;
+  if (!h || !h.treated || !h.control) return "";
+  const W = 360, H = 165, padL = 34, padR = 12, padT = 14, padB = 28;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxY = Math.max(0.05, ...h.treated, ...h.control) * 1.15;
+  const nBins = h.treated.length;
+  const bw = plotW / nBins;
+  let bars = "";
+  for (let i = 0; i < nBins; i++) {
+    const x = padL + i * bw;
+    const ht = (h.treated[i] / maxY) * plotH;
+    const hc = (h.control[i] / maxY) * plotH;
+    bars += `<rect x="${(x + 1).toFixed(1)}" y="${(padT + plotH - hc).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${hc.toFixed(1)}" fill="rgba(100,116,139,0.42)" rx="1.5"/>`;
+    bars += `<rect x="${(x + 2).toFixed(1)}" y="${(padT + plotH - ht).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${ht.toFixed(1)}" fill="rgba(16,185,129,0.58)" rx="1.5"/>`;
+  }
+  return `<div class="diag-plot-card">
+    <h4>Propensity score overlap (Positivity check)</h4>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Propensity score overlap histogram">
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+      ${bars}
+      <text x="${padL}" y="${H - 8}" font-size="9.5" fill="#64748b">0.0</text>
+      <text x="${padL + plotW / 2}" y="${H - 8}" font-size="9.5" fill="#64748b" text-anchor="middle">P(X = 1 | Z) · 0.5</text>
+      <text x="${W - padR}" y="${H - 8}" font-size="9.5" fill="#64748b" text-anchor="end">1.0</text>
+      <rect x="${W - 168}" y="4" width="9" height="9" fill="rgba(16,185,129,0.65)" rx="1.5"/>
+      <text x="${W - 156}" y="12" font-size="9" fill="#475569">Treated (${h.n_treated})</text>
+      <rect x="${W - 84}" y="4" width="9" height="9" fill="rgba(100,116,139,0.48)" rx="1.5"/>
+      <text x="${W - 72}" y="12" font-size="9" fill="#475569">Control (${h.n_control})</text>
+    </svg>
+  </div>`;
+}
+
+function contourPlotHtml(ovb) {
+  const W = 360, H = 165, padL = 38, padR = 14, padT = 14, padB = 28;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxAxis = 0.35;
+  const X = (v) => padL + Math.min(1, v / maxAxis) * plotW;
+  const Y = (v) => padT + plotH - Math.min(1, v / maxAxis) * plotH;
+  const poly = (pts) => (pts || [])
+    .filter(([a, b]) => a <= maxAxis && b <= maxAxis)
+    .map(([a, b]) => `${X(a).toFixed(1)},${Y(b).toFixed(1)}`)
+    .join(" ");
+  const nullPts = poly(ovb.null_contour);
+  const sigPts = poly(ovb.sig_contour);
+  const marks = (ovb.benchmarks || []).slice(0, 3).map((b) => {
+    const x1 = X(b.r2_treatment_partial), y1 = Y(b.r2_outcome_partial);
+    const x2 = X(Math.min(maxAxis, 2 * b.r2_treatment_partial)), y2 = Y(Math.min(maxAxis, 2 * b.r2_outcome_partial));
+    return `
+      <polygon points="${x1},${y1 - 4.5} ${x1 + 4.5},${y1} ${x1},${y1 + 4.5} ${x1 - 4.5},${y1}" fill="#3b82f6"/>
+      <text x="${x1 + 6}" y="${y1 + 3}" font-size="8.5" fill="#1e3a8a">1× ${escapeHtml(b.covariate.slice(0, 12))}</text>
+      <polygon points="${x2},${y2 - 4} ${x2 + 4},${y2} ${x2},${y2 + 4} ${x2 - 4},${y2}" fill="#ef4444"/>
+      <text x="${x2 + 6}" y="${y2 + 3}" font-size="8.5" fill="#991b1b">2×</text>`;
+  }).join("");
+  return `<div class="diag-plot-card">
+    <h4>Cinelli–Hazlett (2020) sensitivity contour (RV = ${(ovb.rv_q1 * 100).toFixed(1)}%)</h4>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cinelli-Hazlett omitted-variable sensitivity contour">
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+      ${sigPts ? `<polyline points="${sigPts}" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4 3"/>` : ""}
+      ${nullPts ? `<polyline points="${nullPts}" fill="none" stroke="#dc2626" stroke-width="2"/>` : ""}
+      ${marks}
+      <text x="${padL + plotW / 2}" y="${H - 8}" font-size="9.5" fill="#64748b" text-anchor="middle">Partial R² of U with Exposure (0–35%)</text>
+      <text x="12" y="${padT + plotH / 2}" font-size="9" fill="#64748b" text-anchor="middle" transform="rotate(-90 12 ${padT + plotH / 2})">Partial R² (Y)</text>
+      <line x1="${W - 148}" y1="10" x2="${W - 134}" y2="10" stroke="#dc2626" stroke-width="2"/>
+      <text x="${W - 130}" y="13" font-size="8.5" fill="#475569">Null (est=0)</text>
+      <line x1="${W - 72}" y1="10" x2="${W - 58}" y2="10" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <text x="${W - 54}" y="13" font-size="8.5" fill="#475569">p=0.05</text>
+    </svg>
+  </div>`;
+}
+
+function cateHtml(cate) {
+  const forestItems = [];
+  const rows = (cate.groups || []).map((g) => {
+    g.strata.forEach((s) => {
+      forestItems.push({ name: `${g.modifier_column}: ${s.stratum}`, estimate: s.estimate, ci_low: s.ci_low, ci_high: s.ci_high });
+    });
+    return g.strata.map((s, idx) => `<tr>
+      <td>${idx === 0 ? `<strong>${escapeHtml(g.modifier_column)}</strong>` : ""}</td>
+      <td>${escapeHtml(s.stratum)}</td>
+      <td class="num">${s.n}</td>
+      <td class="num">${fmtNum(s.estimate)}</td>
+      <td class="num">${fmtNum(s.ci_low)} to ${fmtNum(s.ci_high)}</td>
+      <td class="num">${idx === 0 ? `${fmtP(g.p_heterogeneity)}${g.heterogeneous ? ` <span class="pill">heterogeneous</span>` : ""}` : ""}</td>
+    </tr>`).join("");
+  }).join("");
+  return `
+    <h4 style="margin:16px 0 6px;font-size:13px">${escapeHtml(cate.label || "Subgroup CATE")}</h4>
+    <table class="res-table">
+      <thead><tr><th scope="col">Effect modifier</th><th scope="col">Subgroup</th><th scope="col">n</th><th scope="col">CATE</th><th scope="col">95% CI</th><th scope="col">Heterogeneity p</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${forestItems.length ? forestHtml(forestItems) : ""}`;
 }
 
 function ivEstimateHtml(r) {

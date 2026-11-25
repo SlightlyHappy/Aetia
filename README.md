@@ -34,8 +34,8 @@ A directed acyclic graph (DAG) is a researcher's or analyst's causal assumptions
 
 **Aetia** unifies four traditionally fragmented workflows into one self-hostable system:
 
-1. **A formally validated deterministic causal engine** (`backend/causal_core.py`) implementing complete graphical identification criteria: the generalised adjustment criterion (Shpitser et al. 2010; Perković et al. 2018), asymptotically **optimal minimum-variance adjustment sets** $O(X,Y)$ (Henckel, Perković & Maathuis 2022), **bias-amplification (Z-bias)** detection, **Pearl's Front-Door criterion**, **conditional instrument candidates**, the **single-door criterion**, **CPDAG Markov equivalence** (Chickering 2002 / Meek rules R1–R4), and all testable conditional independencies.
-2. **End-to-end statistical testing, estimation & sensitivity analysis** (`backend/data_analysis.py`): upload a CSV to test every implied conditional independence (partial correlation or cross-fitted boosted-tree **Generalised Covariance Measure**, Holm & BH corrected), then estimate effects with **HC3 OLS + bootstrap**, **cross-fitted Double Machine Learning (PLM / AIPW)** with propensity overlap checks, **2SLS Instrumental Variables** (with Stock–Yogo First-Stage $F$ and Anderson–Rubin weak-IV-robust CIs), **Pearl's Front-Door estimator**, **E-values** (VanderWeele & Ding 2017), and **Cinelli & Hazlett (2020) omitted-variable sensitivity benchmarks**.
+1. **A formally validated deterministic causal engine** (`backend/causal_core.py`) implementing complete graphical identification criteria: the **generalised adjustment criterion** (Shpitser et al. 2010; Perković et al. 2018), asymptotically **optimal minimum-variance adjustment sets** $O(X,Y)$ (Henckel, Perković & Maathuis 2022), **bias-amplification (Z-bias)** detection, the **complete Shpitser–Pearl non-parametric `ID` algorithm** (c-component / district decomposition identifying Front-Door, Napkin, and multi-district graphs or proving non-identifiability with an explicit hedge witness), **Selection Bias ($S = 1$)** S-admissibility diagnostics (Bareinboim & Tian 2015), **conditional instrument candidates**, the **single-door criterion**, **CPDAG Markov equivalence** (Chickering 2002 / Meek rules R1–R4), and all testable conditional independencies.
+2. **End-to-end statistical testing, estimation, CATE & visual sensitivity diagnostics** (`backend/data_analysis.py`): upload a CSV or click **Simulate synthetic cohort** directly from any DAG (with a known ground-truth causal effect), test every implied independence (partial correlation or cross-fitted boosted-tree **Generalised Covariance Measure**, Holm & BH corrected), then estimate effects with **HC3 OLS + bootstrap**, **cross-fitted Double Machine Learning (PLM / AIPW)** with a live **Propensity Overlap Density plot**, **Heterogeneous Treatment Effects (CATE)** via cross-fitted DR-Learner with Wald heterogeneity tests, **2SLS Instrumental Variables** (Stock–Yogo First-Stage $F$ + Anderson–Rubin weak-IV-robust CIs), **Pearl's Front-Door estimator**, **E-values**, and **Cinelli & Hazlett (2020) 2D sensitivity contour plots & covariate benchmarks**.
 3. **A strictly gated AI & literature collaborator** (`backend/agents.py`, `backend/validation.py`, `backend/untrusted.py`): helps frame questions, search OpenAlex/Crossref/PubMed/CORE/Google Scholar/Tavily, parse uploaded PDFs, verify quotes verbatim against source text, and draft competing DAGs. The model **cannot mutate research state**: every suggestion passes a schema, graph, citation, and identification-diff validation gate before human approval, with full prompt-injection isolation.
 4. **Enterprise automation & agent interoperability** (`backend/mcp_server.py`, `backend/security.py`, `backend/net.py`): ships an **MCP (Model Context Protocol) server** so external AI agents (Claude Desktop, Cursor, Gemini CLI) can call Aetia's verified math instead of hallucinating graph properties, an **OpenAPI 3.1** specification (`/api/openapi.json`), an enforced **local-only offline boundary**, and a hardened Docker deployment with passphrase auth, rate-limited lockouts, and hosted read-only settings lockdown.
 
@@ -74,8 +74,8 @@ Highlighting causal pathways on the worked **Manager Coaching & Employee Volunta
 
 </div>
 
-### 3. Data Validation, Cross-Fitted Double ML (AIPW/PLM) & Cinelli–Hazlett Sensitivity
-Testing every DAG-implied conditional independence with the Generalised Covariance Measure (GCM), estimating causal effects with HC3 regression and 5-fold cross-fitted Double ML, rendering forest plots, and benchmarking unmeasured confounding ($1\times$ and $2\times$ observed covariate strength):
+### 3. Data Validation, Cross-Fitted Double ML, Propensity Overlap, Cinelli–Hazlett Contours & CATE Subgroups
+Testing every DAG-implied conditional independence (GCM / partial correlation), estimating causal effects with HC3 regression and 5-fold cross-fitted Double ML (AIPW/PLM), rendering **Propensity Score Overlap** and **Cinelli–Hazlett (2020) 2D Sensitivity Contour** diagnostics, and auditing **Subgroup CATE Heterogeneity** via DR-Learner:
 
 <div align="center">
 
@@ -123,13 +123,13 @@ Aetia's graph algorithms and statistical estimators are validated against indepe
 | **Exactness on random linear SCMs** (exact population covariance) | **3,898 certified sets exact to $2.0 \times 10^{-15}$**; 3,904 rejected sets biased in 100% (median bias 0.246) |
 | **Finite-sample 95% CI coverage** (1,000 simulated datasets, $n = 2{,}000$) | **95.7% empirical coverage** |
 | **Double Machine Learning (PLM)** under non-linear confounding (60 replications, $n = 1{,}500$) | Cuts mean bias from **+0.399** (unadjusted) to **-0.007** (96.7% CI coverage) |
-| **Advanced estimators & graphical criteria** (`tests/test_advanced_causal.py`) | Optimal $O(X,Y)$ strictly reduces SE vs. minimal & instrument-polluted sets; **Front-Door** recovers truth under severe unmeasured confounding; **2SLS** recovers truth & flags weak IVs ($F < 10$) with Anderson–Rubin CIs; **Cinelli–Hazlett** $RV_q$ exact to $10^{-3}$; **CPDAG** Meek R1–R4 verified |
+| **Advanced estimators & complete ID** (`docs/VALIDATION.md` §7–8, `tests/test_advanced_causal.py`) | Optimal $O(X,Y)$ SE **0.0071** < Minimal **0.0352** < Z-bias **0.0976**; under severe unmeasured confounding (30 reps, $n=2{,}000$), **Front-Door** MAE **0.026** & **2SLS** MAE **0.047** vs. Naive OLS **0.838**; **Shpitser–Pearl `ID`** identifies Napkin graphs & proves Bow hedges; **Selection Bias ($S=1$)** S-admissibility, **Cinelli–Hazlett** $RV_q$, **DR-Learner CATE**, and **CPDAG** Meek R1–R4 verified |
 
 Reproduce the full test and validation suite locally:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                  # 115+ tests covering math, estimators, security, offline guard, MCP
+pytest                                  # 121 tests covering math, estimators, CATE, security, offline guard, MCP
 python scripts/validation_report.py     # Full Monte Carlo study -> docs/VALIDATION.md
 ```
 
@@ -239,9 +239,9 @@ Open **AI and search settings** (top right) or copy `.env.example` to `.env`. Su
 | Capability | **DAGLive** (ISPOR Europe 2026, MSR298) | **Aetia** |
 | :--- | :--- | :--- |
 | **Accuracy of AI-drafted DAGs** | Not yet evaluated | Evaluated in-app & in a 12-case benchmark via F1, SHD, **Adjustment Identification Distance (AID)**, and target-analysis validity |
-| **Graphical identification** | Colour-coded pathway types | Complete generalised adjustment, **Optimal $O(X,Y)$**, **Front-Door**, **Single-Door**, conditional **IV candidates**, **CPDAG**, Z-bias & collider guards |
-| **Validation of math** | Not reported | 100% agreement across 15,980 tests; $2 \times 10^{-15}$ linear-SCM exactness; 95.7% finite-sample coverage ([docs/VALIDATION.md](docs/VALIDATION.md)) |
-| **Data & estimation** | Not offered | GCM & partial-corr implication tests, HC3 OLS, **Cross-Fitted DML / AIPW**, **2SLS IV + Anderson–Rubin CI**, **Front-Door estimator**, **E-values**, & **Cinelli–Hazlett** benchmarks |
+| **Graphical identification** | Colour-coded pathway types | Complete generalised adjustment, **Optimal $O(X,Y)$**, **Complete Shpitser–Pearl `ID`** (Front-Door, Napkin, Hedge proofs), **Selection ($S=1$)** S-admissibility, **Single-Door**, conditional **IV**, **CPDAG**, CSV/TSV table import & node groups |
+| **Validation of math** | Not reported | 100% agreement across 15,980 tests; $2 \times 10^{-15}$ linear-SCM exactness; 95.7% finite-sample coverage; verified Front-Door, 2SLS, Napkin ID & Optimal $O(X,Y)$ ([docs/VALIDATION.md](docs/VALIDATION.md)) |
+| **Data & estimation** | Not offered | 1-click **Synthetic Cohort Simulator**, GCM & partial-corr tests, HC3 OLS, **Cross-Fitted DML / AIPW** + **Propensity Overlap SVG**, **DR-Learner CATE Subgroups**, **2SLS IV + Anderson–Rubin CI**, **Front-Door estimator**, **E-values**, & **Cinelli–Hazlett 2D Contour Plots** |
 | **Agent & API automation** | Web UI only | **MCP Server** (`aetia-mcp`), **OpenAPI 3.1** (`/api/openapi.json`), prompt-injection isolation, provenance audit log |
 | **Deployment & privacy** | Cloud-hosted | Open-source & 1-click self-hosted now, with enforced `OFFLINE_MODE` and hardened Docker compose |
 

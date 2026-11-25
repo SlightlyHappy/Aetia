@@ -160,6 +160,7 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "minimal_adjustment_sets": [sorted(s) for s in search.sets],
             "optimal_adjustment_set": cc.optimal_adjustment_set(cg, x, y) if estimand == "total_effect" else None,
             "frontdoor_sets": cc.frontdoor_sets(cg, x, y) if estimand == "total_effect" else [],
+            "nonparametric_id": cc.identify_nonparametric(cg, x, y) if estimand == "total_effect" else None,
             "instrument_candidates": cc.instrument_candidates(cg, x, y),
             "bias_amplification_vars": cc.bias_amplification_variables(cg, x, y, z) if estimand == "total_effect" else [],
             "structural_roles": cc.structural_roles(cg, x, y),

@@ -52,7 +52,8 @@ class CausalEngine:
             else:
                 directed.append((e.source, e.target))
         latent = {n.id for n in nodes if not n.observed or n.role == "latent"}
-        self.cg = cc.build_graph([n.id for n in nodes], directed, bidirected, latent)
+        selection = {n.id for n in nodes if n.role == "selection" and n.id not in latent}
+        self.cg = cc.build_graph([n.id for n in nodes], directed, bidirected, latent, selection)
         self.G = self.cg.G
 
     @staticmethod
@@ -255,6 +256,18 @@ class CausalEngine:
             "note": cpdag_raw["note"],
         }
 
+        # Complete Shpitser–Pearl non-parametric ID algorithm (covers adjustment, front-door, napkin, hedges)
+        nonparam_id = cc.identify_nonparametric(cg, x, y) if estimand == "total_effect" else None
+
+        # Selection bias diagnostics (mandatory conditioning on S = 1)
+        sel_diag = cc.selection_bias_diagnostics(cg, x, y, adjusted) if estimand == "total_effect" else {"has_selection": False}
+        if sel_diag.get("has_selection") and not sel_diag.get("recoverable_with_z"):
+            warnings.append({
+                "severity": "critical",
+                "type": "Selection / attrition bias (S = 1)",
+                "message": sel_diag["note"],
+            })
+
         # Methodological traps, judged by the criterion rather than by path counts.
         if estimand == "total_effect":
             forb = cc.forbidden(cg, x, y)
@@ -307,11 +320,19 @@ class CausalEngine:
                 "type": "Identifiable via the Front-Door Criterion",
                 "message": f"Covariate adjustment cannot identify the effect due to unmeasured confounding, but the mediator set {{{m_names}}} satisfies Pearl's front-door criterion.",
             })
+        elif not exists and nonparam_id and nonparam_id.get("identifiable"):
+            warnings.append({
+                "severity": "info",
+                "type": "Identifiable via complete do-calculus (Shpitser–Pearl ID)",
+                "message": f"Covariate adjustment and simple front-door do not apply, but the complete ID algorithm identifies the effect via c-component factorization: {nonparam_id['formula']}",
+            })
         elif not exists:
+            hedge = (nonparam_id or {}).get("hedge")
+            hedge_txt = f" Hedge obstruction on {{{', '.join(self.label(v) for v in hedge['F'])}}}." if hedge else ""
             warnings.append({
                 "severity": "critical",
-                "type": "Not identifiable by covariate adjustment",
-                "message": "No set of observed variables satisfies the criterion, usually because of an unmeasured confounder. Consider an instrument (2SLS), a front-door mechanism, or a sensitivity analysis (E-value / Cinelli–Hazlett).",
+                "type": "Not non-parametrically identifiable from observational data",
+                "message": f"No covariate adjustment set or do-calculus factorization identifies the effect.{hedge_txt} Consider an instrument (2SLS) or sensitivity analysis (E-value / Cinelli–Hazlett).",
             })
         if truncated:
             warnings.append({
@@ -353,11 +374,13 @@ class CausalEngine:
             "exposure": {"id": x, "label": self.label(x)},
             "outcome": {"id": y, "label": self.label(y)},
             "current_adjustment_valid": current_valid,
-            "identifiable": exists or bool(frontdoor),
+            "identifiable": exists or bool(frontdoor) or bool(nonparam_id and nonparam_id.get("identifiable")),
             "identifiable_by_adjustment": exists,
             "minimal_adjustment_sets": [self._fmt_set(s) for s in search.sets],
             "optimal_adjustment_set": optimal_adj,
             "frontdoor_sets": frontdoor,
+            "nonparametric_id": nonparam_id,
+            "selection_bias": sel_diag,
             "cpdag": cpdag,
             "bias_amplification": self._fmt_set(z_bias_ids),
             "paths": paths,
@@ -670,3 +693,96 @@ def run_causal_estimation(df: pd.DataFrame):
                 )
 
         return list(nodes_by_label.values()), edges
+
+    @staticmethod
+    def parse_edge_table(table_text: str) -> Tuple[List[CausalNode], List[CausalEdge]]:
+        """Parse a CSV/TSV spreadsheet table of causal pathways (DAGLive parity).
+        Accepts headers: source, target, [edge_type], [evidence_class], [mechanism],
+        [source_role], [target_role], [source_group], [target_group].
+        """
+        import csv
+        import io
+        from .schemas import EVIDENCE_CLASSES
+
+        cleaned = (table_text or "").strip()
+        if not cleaned:
+            return [], []
+        delim = "\t" if "\t" in cleaned.splitlines()[0] else ","
+        reader = csv.DictReader(io.StringIO(cleaned), delimiter=delim)
+        if not reader.fieldnames:
+            return [], []
+        field_map = {f.strip().lower(): f for f in reader.fieldnames if f}
+        src_col = field_map.get("source") or field_map.get("from") or field_map.get("cause")
+        tgt_col = field_map.get("target") or field_map.get("to") or field_map.get("effect")
+        if not src_col or not tgt_col:
+            return [], []
+
+        def slugify(text: str) -> str:
+            s = re.sub(r"[^a-zA-Z0-9]+", "_", text.strip().lower()).strip("_")
+            return s or "var"
+
+        valid_roles = {
+            "exposure", "outcome", "confounder", "mediator", "collider",
+            "selection", "instrument", "effect_modifier", "competing_exposure", "latent", "other",
+        }
+        role_wave = {
+            "confounder": 0, "instrument": 0, "competing_exposure": 0, "latent": 0,
+            "exposure": 1, "mediator": 2, "outcome": 3, "collider": 3, "selection": 3, "other": 1,
+        }
+        wave_x = {0: 150.0, 1: 360.0, 2: 560.0, 3: 760.0}
+
+        nodes_by_id: Dict[str, CausalNode] = {}
+        edges: List[CausalEdge] = []
+        seen_edges: Set[Tuple[str, str, str]] = set()
+
+        for row in reader:
+            s_lbl = (row.get(src_col) or "").strip()
+            t_lbl = (row.get(tgt_col) or "").strip()
+            if not s_lbl or not t_lbl or s_lbl == t_lbl:
+                continue
+            s_id, t_id = slugify(s_lbl), slugify(t_lbl)
+            s_role = (row.get(field_map.get("source_role", "")) or "").strip().lower()
+            t_role = (row.get(field_map.get("target_role", "")) or "").strip().lower()
+            s_grp = (row.get(field_map.get("source_group", "")) or row.get(field_map.get("group", "")) or "").strip()
+            t_grp = (row.get(field_map.get("target_group", "")) or "").strip()
+
+            for nid, lbl, r_in, grp in ((s_id, s_lbl, s_role, s_grp), (t_id, t_lbl, t_role, t_grp)):
+                role = r_in if r_in in valid_roles else "other"
+                if nid not in nodes_by_id:
+                    t_idx = role_wave.get(role, 1)
+                    count_in_wave = sum(1 for n in nodes_by_id.values() if n.time_index == t_idx)
+                    nodes_by_id[nid] = CausalNode(
+                        id=nid,
+                        label=lbl,
+                        role=role,
+                        observed=(role != "latent"),
+                        time_index=t_idx,
+                        group=grp,
+                        x=wave_x[t_idx],
+                        y=100.0 + count_in_wave * 95.0,
+                    )
+                else:
+                    if role != "other" and nodes_by_id[nid].role == "other":
+                        nodes_by_id[nid].role = role
+                        nodes_by_id[nid].observed = role != "latent"
+                    if grp and not nodes_by_id[nid].group:
+                        nodes_by_id[nid].group = grp
+
+            etype_raw = (row.get(field_map.get("edge_type", "")) or "directed").strip().lower()
+            etype = "bidirected" if etype_raw in ("bidirected", "<->", "latent") else "directed"
+            ecls_raw = (row.get(field_map.get("evidence_class", "")) or "researcher_hypothesis").strip().lower()
+            ecls = ecls_raw if ecls_raw in EVIDENCE_CLASSES else "researcher_hypothesis"
+            mech = (row.get(field_map.get("mechanism", "")) or "").strip()
+
+            if (s_id, t_id, etype) not in seen_edges:
+                seen_edges.add((s_id, t_id, etype))
+                edges.append(CausalEdge(
+                    source=s_id,
+                    target=t_id,
+                    edge_type=etype,
+                    evidence_class=ecls,
+                    mechanism=mech,
+                    origin="import",
+                ))
+
+        return list(nodes_by_id.values()), edges

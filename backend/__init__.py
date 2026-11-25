@@ -3,7 +3,7 @@
 # Created and maintained by SlightlyHappy. See NOTICE for the attribution terms.
 """Aetia causal inference workspace, created by SlightlyHappy."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __author__ = "SlightlyHappy"
 __license__ = "AGPL-3.0-or-later"
 __url__ = "https://github.com/SlightlyHappy/Aetia"

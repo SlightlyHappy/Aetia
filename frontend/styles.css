@@ -1438,3 +1438,11 @@ button.brand:hover { background: var(--surface-3); }
 .dag-node.is-dim { opacity: 0.22; transition: opacity .15s ease; }
 .dag-edge.is-dim { opacity: 0.14; transition: opacity .15s ease; }
 .dag-edge.is-hl .edge-line { stroke-width: 2.6px; }
+
+/* Selection node (Hernán & Robins boxed S=1) & Diagnostic SVG plots */
+.dag-node.role-selection { --role: var(--r-collider); }
+.dag-node.role-selection .node-body { stroke-width: 2.2px; }
+.diag-plots-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+.diag-plot-card { background: var(--surface, #fcfcfd); border: 1px solid var(--line, #d9dce4); border-radius: 8px; padding: 10px 12px; }
+.diag-plot-card h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text, #1c2030); }
+.diag-plot-card svg { width: 100%; height: auto; display: block; font-family: inherit; }

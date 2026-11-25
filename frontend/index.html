@@ -355,6 +355,7 @@
                 <span class="lg-role" style="--role:var(--r-confounder)">Confounder</span>
                 <span class="lg-role" style="--role:var(--r-mediator)">Mediator</span>
                 <span class="lg-role" style="--role:var(--r-collider)">Collider</span>
+                <span class="lg-role lg-adjusted" style="--role:var(--r-collider)">Selection (S = 1)</span>
                 <span class="lg-role" style="--role:var(--r-instrument)">Instrument</span>
                 <span class="lg-role lg-latent" style="--role:var(--r-latent)">Unobserved</span>
                 <span class="lg-role lg-adjusted" style="--role:var(--r-other)">Adjusted for</span>
@@ -455,6 +456,7 @@
               <span class="muted">Check whether your data contradict the graph, then estimate the effect with the adjustment set the engine certified. Files stay on this machine.</span>
             </div>
             <div class="row gap-1">
+              <button id="btnSimulateCsv" class="btn btn-ghost btn-sm" type="button" title="Generate a 2,500-row synthetic cohort from this DAG with a known true effect"><svg class="i"><use href="#i-sparkle"/></svg>Simulate cohort</button>
               <input id="csvFileInput" type="file" accept=".csv,text/csv,.tsv,text/tab-separated-values" class="sr-only" tabindex="-1" aria-hidden="true" />
               <button id="btnUploadCsv" class="btn btn-secondary btn-sm" type="button"><svg class="i"><use href="#i-upload"/></svg>Upload CSV</button>
             </div>
@@ -684,6 +686,7 @@
       </div>
       <footer class="dialog-foot">
         <button id="btnImportDagitty" class="btn btn-ghost" type="button"><svg class="i"><use href="#i-upload"/></svg>Import DAGitty</button>
+        <button id="btnImportTable" class="btn btn-ghost" type="button" title="Paste a CSV/TSV edge list (headers: source,target,...)"><svg class="i"><use href="#i-table"/></svg>Import CSV table</button>
         <span class="grow"></span>
         <button id="btnDownloadExport" class="btn btn-secondary" type="button"><svg class="i"><use href="#i-download"/></svg>Download</button>
         <button id="btnCopyExport" class="btn btn-primary" type="button"><svg class="i"><use href="#i-copy"/></svg><span>Copy</span></button>

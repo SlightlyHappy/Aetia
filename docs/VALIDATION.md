@@ -60,16 +60,23 @@ Rejection rates at α = 0.05, n = 500. The type I error should be close to 5%; p
 
 Partial correlation is exact for linear-Gaussian data but rejects true independencies far too often when the dependence on the conditioning set is non-linear. The generalised covariance measure (Shah & Peters 2020) brings that error close to the nominal level; it stays somewhat above 5% at n = 500 because the boosted regressions are imperfect, and it shrinks as n grows. The app therefore uses the GCM by default for n of at least 500 and corrects for multiple testing; treat a single borderline rejection with caution.
 
-## 7. Textbook graphs
+## 7. Textbook graphs & complete Shpitser–Pearl ID
 
-| Graph | Known answer | Engine's minimal sets | Instrument candidates |
-| :-- | :-- | :-- | :-- |
-| Simple confounding | {C} | {C} | none |
-| M-bias | {} (no adjustment); adjusting for M alone is invalid | {} (no adjustment) | A, M |
-| Butterfly | {A, M} or {B, M} | {A, M} or {B, M} | A |
-| Mediator | {} (no adjustment); M is forbidden | {} (no adjustment) | none |
-| Front-door with latent confounding | none (not identifiable by adjustment) | none | none |
-| Instrument Z with latent X–Y confounding | none; Z is an instrument candidate | none | Z |
+| Graph | Known answer | Engine's minimal sets | Instrument candidates | Complete ID result |
+| :-- | :-- | :-- | :-- | :-- |
+| Simple confounding | {C} | {C} | none | `covariate_adjustment` |
+| M-bias | {} (no adjustment); adjusting for M alone is invalid | {} (no adjustment) | A, M | `covariate_adjustment` |
+| Butterfly | {A, M} or {B, M} | {A, M} or {B, M} | A | `covariate_adjustment` |
+| Mediator | {} (no adjustment); M is forbidden | {} (no adjustment) | none | `covariate_adjustment` |
+| Front-door with latent confounding | none (not identifiable by adjustment); Front-Door {M} identifies | none | none | `frontdoor` |
+| Napkin graph (W->Z->X->Y, W<->X, W<->Y) | none; Shpitser–Pearl ID identifies via do-calculus | none | Z | `general_id_do_calculus` |
+| Bow graph (X->Y, X<->Y) | none; Shpitser–Pearl ID proves hedge obstruction | none | none | `non_identifiable_hedge` |
+| Instrument Z with latent X–Y confounding | none; Z is an instrument candidate (2SLS) | none | Z | `non_identifiable_hedge` |
+
+## 8. Advanced identification & estimators (v0.6: Optimal O(X,Y), Front-Door, 2SLS IV)
+
+1. **Optimal minimum-variance adjustment set O(X,Y)** (Henckel et al. 2022, n = 2,500): SE with Optimal `{C, P}` = **0.0071** < Minimal `{C}` = **0.0352** < Z-bias instrument-polluted `{C, Z}` = **0.0976**.
+2. **Recovery under severe unmeasured X ↔ Y confounding** (30 replications, n = 2,000, true effect = 1.2): Naive OLS MAE = **0.838**, Pearl Front-Door MAE = **0.026**, 2SLS IV MAE = **0.047**.
 
 ## What this does not show
 

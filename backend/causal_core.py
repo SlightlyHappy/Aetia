@@ -24,6 +24,10 @@ References
 - Pearl, J. (1995). Causal diagrams for empirical research (Front-door criterion).
 - Chickering, D. M. (2002). Learning equivalence classes of Bayesian-network
   structures. JMLR 2 (CPDAG / Meek orientation rules).
+- Shpitser, I. & Pearl, J. (2006). Identification of joint interventional
+  distributions in recursive semi-Markovian causal models. AAAI (Complete ID).
+- Bareinboim, E., Tian, J. & Pearl, J. (2014). Recovering from selection bias
+  in causal and statistical inference. AAAI (S-admissibility).
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ class CausalGraph:
 
     G: nx.DiGraph
     latent: Set[str] = field(default_factory=set)
+    selection: Set[str] = field(default_factory=set)
 
     @property
     def observed(self) -> Set[str]:
@@ -81,10 +86,12 @@ def build_graph(
     directed: Iterable[Tuple[str, str]],
     bidirected: Iterable[Tuple[str, str]] = (),
     latent: Iterable[str] = (),
+    selection: Iterable[str] = (),
 ) -> CausalGraph:
     G = nx.DiGraph()
     G.add_nodes_from(nodes)
     lat = set(latent)
+    sel = set(selection) & set(G.nodes) - lat
     for a, b in directed:
         if a in G and b in G and a != b:
             G.add_edge(a, b)
@@ -94,7 +101,7 @@ def build_graph(
             G.add_edge(u, a)
             G.add_edge(u, b)
             lat.add(u)
-    return CausalGraph(G=G, latent=lat)
+    return CausalGraph(G=G, latent=lat, selection=sel)
 
 
 # ---------------------------------------------------------------------------
@@ -708,3 +715,279 @@ def cpdag_edges(cg: CausalGraph) -> Dict[str, Any]:
             else "Computed on the observed directed subgraph; latent variables mean observational equivalence is governed by a PAG rather than a pure CPDAG."
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Selection bias diagnostics (S = 1; Bareinboim, Tian & Pearl 2014)
+# ---------------------------------------------------------------------------
+
+
+def selection_bias_diagnostics(cg: CausalGraph, x: str, y: str, z: Set[str]) -> Dict[str, Any]:
+    """Evaluate sample-selection bias when selection nodes S (S = 1) are
+    implicitly conditioned on by study inclusion or loss to follow-up.
+
+    By Bareinboim & Tian (2015, S-admissibility), P(y | do(x)) is recoverable
+    by covariate adjustment on Z under selection S=1 if:
+      1. Z is a valid adjustment set in the underlying DAG, AND
+      2. Y is d-separated from S given {X} U Z in the post-intervention graph G_{bar{X}}.
+    """
+    sel = set(cg.selection) & set(cg.G.nodes)
+    if not sel or x not in cg.G or y not in cg.G:
+        return {"has_selection": False, "selection_nodes": [], "recoverable_with_z": True, "opened_paths": [], "note": ""}
+
+    z = set(z) - sel
+    # Post-intervention graph G_{\overline{X}}: remove incoming edges into X
+    G_bar_x = cg.G.copy()
+    G_bar_x.remove_edges_from([(u, x) for u in list(G_bar_x.predecessors(x))])
+    cg_bar_x = CausalGraph(G=G_bar_x, latent=set(cg.latent))
+
+    y_indep_s = d_separated(cg_bar_x, {y}, sel, {x} | z)
+    base_valid = is_adjustment_set(cg, x, y, z)
+    recoverable = base_valid and y_indep_s
+
+    # Check if any selection node is caused by Y (makes standard S-admissibility fail)
+    s_caused_by_y = sorted(sel & cg.de(y))
+    # Find non-causal paths opened specifically because S = 1 is conditioned on
+    paths_with_s, _ = explain_paths(cg, x, y, z | sel)
+    opened_by_s = [
+        p for p in paths_with_s
+        if not p["is_directed_causal"] and p["is_open"] and (set(p["opened_colliders"]) & (sel | cg.an(sel)))
+    ]
+
+    # Check if any observed adjustment set achieves S-admissibility
+    s_admissible_set = None
+    if not s_caused_by_y:
+        cand_pool = sorted((cg.observed - sel - forbidden(cg, x, y)) - {x, y})
+        for r in range(0, min(len(cand_pool), 5) + 1):
+            for combo in itertools.combinations(cand_pool, r):
+                cs = set(combo)
+                if is_adjustment_set(cg, x, y, cs) and d_separated(cg_bar_x, {y}, sel, {x} | cs):
+                    s_admissible_set = sorted(cs)
+                    break
+            if s_admissible_set is not None:
+                break
+
+    if recoverable:
+        note = "Sample selection (S = 1) is conditionally independent of the outcome given {X} U Z (S-admissible; Bareinboim & Tian 2015)."
+    elif s_admissible_set is not None:
+        note = f"Selection (S = 1) biases the current analysis, but adjusting for {{{', '.join(s_admissible_set)}}} restores S-admissibility."
+    elif s_caused_by_y:
+        note = "Selection depends on the outcome (S is a descendant of Y), so covariate adjustment alone cannot recover P(y | do(x)); consider IPCW or external population weights."
+    else:
+        note = "Mandatory conditioning on selection S = 1 violates S-admissibility; covariate adjustment alone does not recover the population causal effect."
+
+    return {
+        "has_selection": True,
+        "selection_nodes": sorted(sel),
+        "recoverable_with_z": recoverable,
+        "s_admissible_set": s_admissible_set,
+        "selection_caused_by_outcome": s_caused_by_y,
+        "opened_paths": opened_by_s,
+        "note": note,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Complete Non-Parametric Identification: Shpitser & Pearl (2006) ID Algorithm
+# ---------------------------------------------------------------------------
+
+
+class _HedgeFailure(Exception):
+    def __init__(self, f_nodes: Set[str], f_prime: Set[str]):
+        super().__init__("Non-identifiable hedge detected")
+        self.f_nodes = sorted(f_nodes)
+        self.f_prime = sorted(f_prime)
+
+
+def to_admg(cg: CausalGraph) -> Tuple[Set[str], Set[Tuple[str, str]], Set[FrozenSet[str]]]:
+    """Latent projection of a DAG with latent nodes U into an Acyclic Directed
+    Mixed Graph (ADMG) over observed variables V:
+      - u -> v iff directed path u -> ... -> v with all internal nodes in U
+      - u <-> v iff latent w in U has directed paths w -> ... -> u and w -> ... -> v
+        with all internal nodes in U.
+    """
+    obs = set(cg.observed)
+    lat = set(cg.latent)
+    G = cg.G
+    directed: Set[Tuple[str, str]] = set()
+    bidirected: Set[FrozenSet[str]] = set()
+
+    def _obs_reachable_via_latent(start: str) -> Set[str]:
+        reached_obs: Set[str] = set()
+        seen_lat: Set[str] = set()
+        stack = list(G.successors(start))
+        while stack:
+            curr = stack.pop()
+            if curr in obs:
+                if curr != start:
+                    reached_obs.add(curr)
+            elif curr in lat and curr not in seen_lat:
+                seen_lat.add(curr)
+                stack.extend(G.successors(curr))
+        return reached_obs
+
+    for u in obs:
+        for v in _obs_reachable_via_latent(u):
+            directed.add((u, v))
+
+    for w in lat:
+        ch = sorted(_obs_reachable_via_latent(w))
+        for a, b in itertools.combinations(ch, 2):
+            bidirected.add(frozenset((a, b)))
+
+    return obs, directed, bidirected
+
+
+def _c_components(nodes: Set[str], bidirected: Set[FrozenSet[str]]) -> List[Set[str]]:
+    BG = nx.Graph()
+    BG.add_nodes_from(nodes)
+    for pair in bidirected:
+        u, v = tuple(pair)
+        if u in nodes and v in nodes:
+            BG.add_edge(u, v)
+    return [set(comp) for comp in nx.connected_components(BG)]
+
+
+def _admg_ancestors(nodes: Set[str], directed: Set[Tuple[str, str]], targets: Set[str]) -> Set[str]:
+    DG = nx.DiGraph()
+    DG.add_nodes_from(nodes)
+    DG.add_edges_from((u, v) for u, v in directed if u in nodes and v in nodes)
+    out: Set[str] = set()
+    for t in targets:
+        if t in DG:
+            out |= nx.ancestors(DG, t) | {t}
+    return out
+
+
+def _admg_topo(nodes: Set[str], directed: Set[Tuple[str, str]]) -> List[str]:
+    DG = nx.DiGraph()
+    DG.add_nodes_from(sorted(nodes))
+    DG.add_edges_from((u, v) for u, v in sorted(directed) if u in nodes and v in nodes)
+    return list(nx.topological_sort(DG))
+
+
+def _fmt_set_expr(vs: Iterable[str]) -> str:
+    return ", ".join(sorted(vs))
+
+
+def identify_nonparametric(cg: CausalGraph, x: str, y: str) -> Dict[str, Any]:
+    """Complete Shpitser & Pearl (2006) ID(Y, X, P, G) algorithm for
+    non-parametric causal identification of P(y | do(x)) on Semi-Markovian
+    Causal Models (DAGs with arbitrary latent confounding / bidirected edges).
+
+    Sound and complete: returns either a valid symbolic identification
+    expression (covering covariate adjustment, front-door, napkin graphs, and
+    multi-district factorizations) or an exact hedge witness proving that
+    P(y | do(x)) is not non-parametrically identifiable from observational data.
+    """
+    if x not in cg.observed or y not in cg.observed or not cg.is_dag():
+        return {"identifiable": False, "method": "invalid_graph", "formula": None, "c_components": [], "hedge": None}
+
+    obs, directed, bidirected = to_admg(cg)
+    top_comps = [sorted(c) for c in _c_components(obs, bidirected)]
+
+    def _id_rec(
+        Y: Set[str],
+        X: Set[str],
+        V: Set[str],
+        dir_e: Set[Tuple[str, str]],
+        bi_e: Set[FrozenSet[str]],
+        p_expr: str,
+        depth: int = 0,
+    ) -> str:
+        if depth > 40:
+            raise _HedgeFailure(V, V - X)
+
+        # Line 1: X is empty -> marginalize V \ Y
+        if not X:
+            marg = V - Y
+            return f"sum_{{{_fmt_set_expr(marg)}}} {p_expr}" if marg else p_expr
+
+        # Line 2: Restrict to An_G(Y)
+        an_y = _admg_ancestors(V, dir_e, Y)
+        if an_y != V:
+            drop = V - an_y
+            new_p = f"(sum_{{{_fmt_set_expr(drop)}}} {p_expr})" if drop else p_expr
+            sub_dir = {(u, v) for u, v in dir_e if u in an_y and v in an_y}
+            sub_bi = {b for b in bi_e if b <= an_y}
+            return _id_rec(Y, X & an_y, an_y, sub_dir, sub_bi, new_p, depth + 1)
+
+        # Line 3: W = (V \ X) \ An_{G_{\bar{X}}}(Y) -> add W to X
+        dir_bar_x = {(u, v) for u, v in dir_e if v not in X}
+        an_bar_x = _admg_ancestors(V, dir_bar_x, Y)
+        W = (V - X) - an_bar_x
+        if W:
+            return _id_rec(Y, X | W, V, dir_e, bi_e, p_expr, depth + 1)
+
+        # Line 4: C-components of G[V \ X]
+        v_minus_x = V - X
+        comps_vx = _c_components(v_minus_x, {b for b in bi_e if b <= v_minus_x})
+        if len(comps_vx) > 1:
+            factors = [
+                _id_rec(S_i, V - S_i, V, dir_e, bi_e, p_expr, depth + 1)
+                for S_i in sorted(comps_vx, key=lambda c: sorted(c))
+            ]
+            prod = " * ".join(f"[{f}]" if len(factors) > 1 else f for f in factors)
+            marg = V - (Y | X)
+            return f"sum_{{{_fmt_set_expr(marg)}}} {prod}" if marg else prod
+
+        # Single c-component S = V \ X
+        S = comps_vx[0]
+        comps_g = _c_components(V, bi_e)
+
+        # Line 5: Hedge condition — C(G) = {V} => Non-Identifiable!
+        if len(comps_g) == 1 and comps_g[0] == V:
+            raise _HedgeFailure(V, S)
+
+        topo = _admg_topo(V, dir_e)
+        pred_prefix = {v: topo[:i] for i, v in enumerate(topo)}
+
+        def _factor_expr(subset: Set[str]) -> str:
+            ordered = [v for v in topo if v in subset]
+            parts = []
+            for v in ordered:
+                cond = pred_prefix[v]
+                if cond:
+                    parts.append(f"P({v} | {_fmt_set_expr(cond)})")
+                else:
+                    parts.append(f"P({v})")
+            return " * ".join(parts)
+
+        # Line 6: S in C(G) -> directly factorized
+        if any(c == S for c in comps_g):
+            expr = _factor_expr(S)
+            marg = S - Y
+            return f"sum_{{{_fmt_set_expr(marg)}}} {expr}" if marg else expr
+
+        # Line 7: Find unique S' in C(G) such that S is a strict subset of S'
+        S_prime = next(c for c in comps_g if S < c)
+        new_p = f"({_factor_expr(S_prime)})"
+        sub_dir = {(u, v) for u, v in dir_e if u in S_prime and v in S_prime}
+        sub_bi = {b for b in bi_e if b <= S_prime}
+        return _id_rec(Y, X & S_prime, S_prime, sub_dir, sub_bi, new_p, depth + 1)
+
+    try:
+        formula = _id_rec({y}, {x}, obs, directed, bidirected, f"P({_fmt_set_expr(obs)})")
+        if adjustment_exists(cg, x, y):
+            method = "covariate_adjustment"
+        elif frontdoor_sets(cg, x, y):
+            method = "frontdoor"
+        else:
+            method = "general_id_do_calculus"
+        return {
+            "identifiable": True,
+            "method": method,
+            "formula": f"P({y} | do({x})) = {formula}",
+            "c_components": top_comps,
+            "hedge": None,
+            "criterion": "Shpitser & Pearl (2006) complete ID algorithm (do-calculus / c-component factorization)",
+        }
+    except _HedgeFailure as hf:
+        return {
+            "identifiable": False,
+            "method": "non_identifiable_hedge",
+            "formula": None,
+            "c_components": top_comps,
+            "hedge": {"F": hf.f_nodes, "F_prime": hf.f_prime},
+            "criterion": "Shpitser & Pearl (2006) complete ID algorithm: hedge obstruction proves non-identifiability",
+        }

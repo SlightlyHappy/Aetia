@@ -250,3 +250,90 @@ def test_mcp_server_initialize_list_and_call():
     sc = res["result"]["structuredContent"]
     assert sc["identifiable_by_adjustment"] is False
     assert sc["frontdoor_sets"][0]["mediators"] == ["M"]
+    assert sc["nonparametric_id"]["identifiable"] is True
+
+
+# ---------------------------------------------------------------------------
+# 8. Complete Shpitser–Pearl ID Algorithm (Napkin Graph & Bow Hedge Witness)
+# ---------------------------------------------------------------------------
+
+
+def test_complete_id_identifies_napkin_graph_beyond_adjustment_and_frontdoor():
+    # Classic Napkin Graph (Pearl & Mackenzie 2018):
+    # W -> Z -> X -> Y with W <-> X and W <-> Y
+    # Neither covariate adjustment NOR simple front-door applies, yet ID() identifies P(Y|do(X))!
+    cg = g([("W", "Z"), ("Z", "X"), ("X", "Y")], bidirected=[("W", "X"), ("W", "Y")])
+    assert not cc.adjustment_exists(cg, "X", "Y")
+    assert cc.frontdoor_sets(cg, "X", "Y") == []
+    res = cc.identify_nonparametric(cg, "X", "Y")
+    assert res["identifiable"] is True
+    assert res["method"] == "general_id_do_calculus"
+    assert res["formula"] is not None and "P(Y | do(X))" in res["formula"]
+
+
+def test_complete_id_proves_bow_graph_non_identifiable_with_hedge_witness():
+    # Classic Bow Graph: X -> Y and X <-> Y => non-identifiable hedge on {X, Y}
+    cg = g([("X", "Y")], bidirected=[("X", "Y")])
+    res = cc.identify_nonparametric(cg, "X", "Y")
+    assert res["identifiable"] is False
+    assert res["method"] == "non_identifiable_hedge"
+    assert set(res["hedge"]["F"]) == {"X", "Y"}
+
+
+# ---------------------------------------------------------------------------
+# 9. Selection Bias (S = 1) Diagnostics (Bareinboim & Tian 2015)
+# ---------------------------------------------------------------------------
+
+
+def test_selection_bias_detects_outcome_dependent_attrition_and_s_admissibility():
+    # Case A: Selection S depends on both X and Y (X -> S <- Y) => NOT recoverable by adjustment
+    cg_bad = cc.build_graph(["X", "Y", "S"], [("X", "Y"), ("X", "S"), ("Y", "S")], selection={"S"})
+    sb_bad = cc.selection_bias_diagnostics(cg_bad, "X", "Y", set())
+    assert sb_bad["has_selection"] is True
+    assert sb_bad["recoverable_with_z"] is False
+    assert sb_bad["selection_caused_by_outcome"] == ["S"]
+
+    # Case B: Selection depends on baseline covariate C (C -> S, C -> Y, X -> Y) => S-admissible given C!
+    cg_ok = cc.build_graph(["C", "X", "Y", "S"], [("C", "S"), ("C", "Y"), ("X", "Y")], selection={"S"})
+    assert cc.selection_bias_diagnostics(cg_ok, "X", "Y", set())["recoverable_with_z"] is False
+    sb_ok = cc.selection_bias_diagnostics(cg_ok, "X", "Y", {"C"})
+    assert sb_ok["recoverable_with_z"] is True
+
+
+# ---------------------------------------------------------------------------
+# 10. Synthetic Cohort Simulator, CATE Heterogeneity, Overlap Hist & CSV Table Import
+# ---------------------------------------------------------------------------
+
+
+def test_simulate_dag_and_cate_detects_subgroup_heterogeneity():
+    from backend.seed_data import get_seed_projects
+
+    pa = next(p for p in get_seed_projects() if p.id == "proj_people_analytics_attrition")
+    sim = da.simulate_dag_dataset(pa.nodes, pa.edges, n=2500, seed=2026)
+    df = sim["df"]
+    assert len(df) == 2500
+    assert sim["true_ate"] is not None
+    mapping = {c: c for c in df.columns}
+    res = da.estimate_effect(df, mapping, "manager_coaching", "voluntary_attrition", ["baseline_engagement"], bootstrap=30)
+    # Propensity overlap histogram & Cinelli-Hazlett contour curves populated
+    assert len(res["estimators"]["dml"]["overlap"]["hist"]["treated"]) == 16
+    assert len(res["sensitivity_ovb"]["null_contour"]) > 0
+    # CATE subgroups computed across baseline_engagement
+    cate = res["cate_subgroups"]
+    assert len(cate["groups"]) == 1
+    assert len(cate["groups"][0]["strata"]) == 2
+
+
+def test_csv_edge_table_import():
+    from backend.causal_engine import CausalEngine
+
+    csv_text = (
+        "source,target,source_role,target_role,edge_type,mechanism,source_group\n"
+        "Age,Treatment,confounder,exposure,directed,Indication,Demographics\n"
+        "Age,Mortality,confounder,outcome,directed,Baseline risk,Demographics\n"
+        "Treatment,Mortality,exposure,outcome,directed,Drug effect,\n"
+    )
+    nodes, edges = CausalEngine.parse_edge_table(csv_text)
+    assert len(nodes) == 3 and len(edges) == 3
+    age = next(n for n in nodes if n.id == "age")
+    assert age.role == "confounder" and age.group == "Demographics"
