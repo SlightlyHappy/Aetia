@@ -337,3 +337,53 @@ def test_csv_edge_table_import():
     assert len(nodes) == 3 and len(edges) == 3
     age = next(n for n in nodes if n.id == "age")
     assert age.role == "confounder" and age.group == "Demographics"
+
+
+def test_mcp_selection_simulate_and_csv_audit(tmp_path):
+    # 1. Selection bias in identify_effect
+    sel_resp = mcp_server.call_tool(
+        "identify_effect",
+        {
+            "nodes": ["X", "Y", "S"],
+            "directed_edges": [["X", "Y"], ["X", "S"], ["Y", "S"]],
+            "selection": ["S"],
+            "exposure": "X",
+            "outcome": "Y",
+        },
+    )
+    assert sel_resp["selection_bias"]["has_selection"] is True
+    assert sel_resp["selection_bias"]["recoverable_with_z"] is False
+
+    # 2. simulate_dag_cohort writes CSV + returns true_ate
+    csv_file = tmp_path / "sim_mcp.csv"
+    sim_resp = mcp_server.call_tool(
+        "simulate_dag_cohort",
+        {
+            "nodes": ["C", "P", "X", "Y"],
+            "directed_edges": [["C", "X"], ["C", "Y"], ["P", "Y"], ["X", "Y"]],
+            "exposure": "X",
+            "outcome": "Y",
+            "n": 800,
+            "seed": 42,
+            "output_csv_path": str(csv_file),
+        },
+    )
+    assert csv_file.exists()
+    assert sim_resp["n_rows"] == 800
+    assert sim_resp["true_ate"] is not None
+
+    # 3. audit_csv_causal_effect auto-selects Optimal O(X,Y) = {C, P} and estimates effect
+    audit = mcp_server.call_tool(
+        "audit_csv_causal_effect",
+        {
+            "csv_path": str(csv_file),
+            "nodes": ["C", "P", "X", "Y"],
+            "directed_edges": [["C", "X"], ["C", "Y"], ["P", "Y"], ["X", "Y"]],
+            "exposure": "X",
+            "outcome": "Y",
+            "bootstrap": 10,
+        },
+    )
+    assert set(audit["adjustment_used"]) == {"C", "P"}
+    assert "dml" in audit["estimation"]["estimators"]
+    assert audit["implications"]["tested"] >= 1

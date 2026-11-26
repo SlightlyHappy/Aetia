@@ -198,10 +198,15 @@ Aetia exposes its formally validated causal engine over standard **JSON-RPC 2.0 
 ```
 
 Exposed MCP tools:
-- `identify_effect` — complete adjustment criterion, minimal sets, optimal $O(X,Y)$, front-door sets, conditional instrument candidates, and Z-bias warnings.
+- `identify_effect` — complete adjustment criterion, minimal sets, optimal $O(X,Y)$, complete Shpitser–Pearl `ID`, Selection Bias ($S=1$) S-admissibility, front-door sets, conditional instrument candidates, and Z-bias warnings.
 - `check_d_separation` — exact Pearlian $d$-separation check on DAGs with latent/bidirected edges.
 - `cpdag_and_implications` — Markov equivalence class (compelled vs. reversible edges) and testable conditional independencies.
+- `audit_csv_causal_effect` — end-to-end local CSV causal audit (Optimal $O(X,Y)$ auto-selection, Holm/BH-corrected GCM/partial-corr implications, HC3 OLS, 5-fold DML/AIPW, DR-Learner CATE, E-values, Cinelli–Hazlett sensitivity, 2SLS IV, or Front-Door).
+- `simulate_dag_cohort` — simulate synthetic observational cohorts directly from a DAG with known ground-truth interventional `true_ate`.
 - `evaluate_dag_against_reference` — Skeleton/Oriented F1, SHD, and Henckel et al. (2024) AID comparison.
+
+### Official Agent Skill (`SKILL.md`)
+Aetia ships an open-source `agentskills.io`-compatible skill in [`skills/aetia-causal-core/`](skills/aetia-causal-core/SKILL.md) (for Claude Code, Cursor, VS Code Copilot, Codex, and Antigravity) that teaches coding and research agents when and how to invoke `aetia-mcp` instead of eyeballing causal graphs. Verify your local MCP connection with `python skills/aetia-causal-core/scripts/verify_mcp_setup.py`.
 
 ---
 
@@ -266,3 +271,4 @@ The code is free software under the [**GNU Affero General Public License v3.0 or
 - **Attribution stays:** Copies and modified versions must preserve copyright headers and the attribution *"Aetia, created by SlightlyHappy"* with a link to this repository.
 - **Source stays open:** Network/hosted deployments of modified versions must make their complete source code available under AGPL-3.0-or-later.
 - **Name & mark:** *"Aetia"* and its logo identify the official project; distributed/hosted forks must use a distinct name and logo.
+- **Commercial licensing & domain packs:** For organizations requiring a non-AGPL commercial license, private VPC deployment, or turnkey vertical workflow kits (*Clinical RWE / Target Trial Emulation*, *People Analytics / Pay Equity*, *Applied Econometrics*), contact SlightlyHappy via GitHub.

@@ -27,3 +27,7 @@ Thumbs.db
 data/uploads/
 data/backup/
 .pytest_cache/
+
+# Private commercial Agensi/Gumroad skill packs (NEVER commit to public AGPL repo)
+commercial_skills/
+*.skill.zip

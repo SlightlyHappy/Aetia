@@ -31,7 +31,9 @@ from typing import Any, Dict, List, Optional
 from . import __author__, __license__, __url__, __version__
 from . import causal_core as cc
 from . import dag_eval
+from . import data_analysis as da
 from .causal_engine import CausalEngine
+from .schemas import CausalEdge, CausalNode
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -59,6 +61,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "description": "Optional [u, v] pairs sharing an unmeasured common cause.",
                 },
                 "latent": {"type": "array", "items": {"type": "string"}, "description": "Optional unobserved node names."},
+                "selection": {"type": "array", "items": {"type": "string"}, "description": "Optional sample-selection nodes (S=1, implicitly conditioned on)."},
                 "exposure": {"type": "string"},
                 "outcome": {"type": "string"},
                 "adjusted": {"type": "array", "items": {"type": "string"}, "description": "Optional conditioning set Z to evaluate."},
@@ -119,6 +122,60 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["candidate_dagitty", "reference_dagitty"],
         },
     },
+    {
+        "name": "audit_csv_causal_effect",
+        "description": (
+            "Run an end-to-end formally verified causal audit on a local CSV dataset given a DAG: "
+            "verifies identification (selecting the Henckel Optimal O(X,Y) or minimal set if not provided), "
+            "tests DAG-implied conditional independencies (Holm/BH corrected), and estimates the causal effect "
+            "using HC3 OLS, 5-fold cross-fitted Double ML (AIPW/PLM), DR-Learner subgroup CATE, E-values, "
+            "Cinelli-Hazlett (2020) sensitivity bounds, or 2SLS IV / Pearl Front-Door when requested."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "csv_path": {"type": "string", "description": "Absolute or workspace path to a local CSV file."},
+                "nodes": {"type": "array", "items": {"type": "string"}},
+                "directed_edges": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "bidirected_edges": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "latent": {"type": "array", "items": {"type": "string"}},
+                "selection": {"type": "array", "items": {"type": "string"}},
+                "exposure": {"type": "string"},
+                "outcome": {"type": "string"},
+                "adjusted": {"type": "array", "items": {"type": "string"}, "description": "Optional adjustment set; auto-selects Optimal O(X,Y) if omitted."},
+                "estimator": {"type": "string", "enum": ["adjustment", "iv_2sls", "frontdoor"], "default": "adjustment"},
+                "instrument": {"type": "string", "description": "Instrument variable name (for estimator='iv_2sls')."},
+                "mediators": {"type": "array", "items": {"type": "string"}, "description": "Front-door mediator names (for estimator='frontdoor')."},
+                "run_implications": {"type": "boolean", "default": True},
+                "bootstrap": {"type": "integer", "default": 40},
+            },
+            "required": ["csv_path", "nodes", "directed_edges", "exposure", "outcome"],
+        },
+    },
+    {
+        "name": "simulate_dag_cohort",
+        "description": (
+            "Simulate a synthetic observational cohort directly from a DAG with a known ground-truth "
+            "interventional causal effect (hiding latent variables). Optionally writes the CSV to disk "
+            "for stress-testing estimators, power calculations, or pre-registration."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "nodes": {"type": "array", "items": {"type": "string"}},
+                "directed_edges": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "bidirected_edges": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "latent": {"type": "array", "items": {"type": "string"}},
+                "selection": {"type": "array", "items": {"type": "string"}},
+                "exposure": {"type": "string"},
+                "outcome": {"type": "string"},
+                "n": {"type": "integer", "default": 2000},
+                "seed": {"type": "integer", "default": 2026},
+                "output_csv_path": {"type": "string", "description": "Optional path to save simulated CSV."},
+            },
+            "required": ["nodes", "directed_edges", "exposure", "outcome"],
+        },
+    },
 ]
 
 
@@ -127,12 +184,13 @@ def _cg_from_args(args: Dict[str, Any]) -> cc.CausalGraph:
     directed = [(e[0], e[1]) for e in (args.get("directed_edges") or []) if len(e) == 2]
     bidirected = [(e[0], e[1]) for e in (args.get("bidirected_edges") or []) if len(e) == 2]
     latent = list(args.get("latent") or [])
+    selection = list(args.get("selection") or [])
     for u, v in directed + bidirected:
         if u not in nodes:
             nodes.append(u)
         if v not in nodes:
             nodes.append(v)
-    return cc.build_graph(nodes, directed, bidirected, latent)
+    return cc.build_graph(nodes, directed, bidirected, latent, selection)
 
 
 def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -161,6 +219,7 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "optimal_adjustment_set": cc.optimal_adjustment_set(cg, x, y) if estimand == "total_effect" else None,
             "frontdoor_sets": cc.frontdoor_sets(cg, x, y) if estimand == "total_effect" else [],
             "nonparametric_id": cc.identify_nonparametric(cg, x, y) if estimand == "total_effect" else None,
+            "selection_bias": cc.selection_bias_diagnostics(cg, x, y, z) if estimand == "total_effect" else None,
             "instrument_candidates": cc.instrument_candidates(cg, x, y),
             "bias_amplification_vars": cc.bias_amplification_variables(cg, x, y, z) if estimand == "total_effect" else [],
             "structural_roles": cc.structural_roles(cg, x, y),
@@ -208,6 +267,162 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             exposure=args.get("exposure"),
             outcome=args.get("outcome"),
         )
+
+    if name == "audit_csv_causal_effect":
+        from pathlib import Path
+        import pandas as pd
+
+        csv_path = Path(str(args["csv_path"])).expanduser().resolve()
+        if not csv_path.exists() or not csv_path.is_file():
+            raise FileNotFoundError(f"CSV file not found: {csv_path}")
+        cg = _cg_from_args(args)
+        if not cg.is_dag():
+            return {"is_dag": False, "cycles": cg.cycles(), "error": "Graph contains directed cycle(s)."}
+
+        x, y = str(args["exposure"]), str(args["outcome"])
+        df = pd.read_csv(csv_path)
+        mapping = {v: v for v in cg.observed if v in df.columns}
+        if x not in mapping or y not in mapping:
+            raise ValueError(f"Exposure '{x}' and outcome '{y}' must match CSV columns. Found: {list(df.columns)[:20]}")
+
+        estimator = str(args.get("estimator", "adjustment"))
+        bootstrap = max(0, min(int(args.get("bootstrap", 40)), 500))
+        opt = cc.optimal_adjustment_set(cg, x, y)
+        min_sets = cc.minimal_sets(cg, x, y).sets
+        raw_z = args.get("adjusted")
+        if raw_z is not None:
+            z_list = [str(v) for v in raw_z]
+            z_source = "caller-supplied adjustment set"
+        elif opt and opt.get("set") is not None and all(v in mapping for v in opt["set"]):
+            z_list = list(opt["set"])
+            z_source = "Henckel et al. (2022) optimal minimum-variance set O(X,Y)"
+        elif min_sets:
+            z_list = sorted(next((s for s in min_sets if all(v in mapping for v in s)), min_sets[0]))
+            z_source = "first valid minimal adjustment set"
+        else:
+            z_list = []
+            z_source = "no valid covariate adjustment set"
+
+        implications = None
+        if args.get("run_implications", True):
+            raw_imps = cc.implied_independencies(cg)
+            fmt_imps = [
+                {
+                    "a": {"id": imp["a"], "label": imp["a"]},
+                    "b": {"id": imp["b"], "label": imp["b"]},
+                    "given": [{"id": g, "label": g} for g in imp["given"]],
+                }
+                for imp in raw_imps
+            ]
+            implications = da.check_implications(df, mapping, fmt_imps, method="auto")
+
+        sel_diag = cc.selection_bias_diagnostics(cg, x, y, set(z_list))
+        np_id = cc.identify_nonparametric(cg, x, y)
+        z_bias = cc.bias_amplification_variables(cg, x, y, set(z_list))
+
+        if estimator == "iv_2sls":
+            inst = str(args.get("instrument") or "")
+            if not inst:
+                cands = cc.instrument_candidates(cg, x, y)
+                if not cands:
+                    raise ValueError("No instrument specified and no graph-valid instrument candidate found.")
+                inst = cands[0]["id"]
+            est_res = da.estimate_iv_2sls(df, mapping, x, y, inst, covariates=z_list)
+        elif estimator == "frontdoor":
+            meds = list(args.get("mediators") or [])
+            if not meds:
+                fds = cc.frontdoor_sets(cg, x, y)
+                if not fds:
+                    raise ValueError("No mediators specified and no Pearl front-door set found in DAG.")
+                meds = fds[0]["mediators"]
+            est_res = da.estimate_frontdoor(df, mapping, x, y, meds, bootstrap=bootstrap)
+        else:
+            if not cc.is_adjustment_set(cg, x, y, set(z_list)):
+                return {
+                    "is_dag": True,
+                    "identifiable_by_adjustment": False,
+                    "error": f"Adjustment set {z_list} is NOT valid for {x} -> {y}.",
+                    "minimal_adjustment_sets": [sorted(s) for s in min_sets],
+                    "optimal_adjustment_set": opt,
+                    "nonparametric_id": np_id,
+                    "selection_bias": sel_diag,
+                    "implications": implications,
+                }
+            est_res = da.estimate_effect(df, mapping, x, y, z_list, bootstrap=bootstrap)
+
+        return {
+            "is_dag": True,
+            "csv_path": str(csv_path),
+            "n_rows": int(len(df)),
+            "exposure": x,
+            "outcome": y,
+            "estimator": estimator,
+            "adjustment_used": z_list,
+            "adjustment_source": z_source,
+            "optimal_adjustment_set": opt,
+            "nonparametric_id": np_id,
+            "selection_bias": sel_diag,
+            "bias_amplification_vars": z_bias,
+            "implications": implications,
+            "estimation": est_res,
+        }
+
+    if name == "simulate_dag_cohort":
+        from pathlib import Path
+
+        x, y = str(args["exposure"]), str(args["outcome"])
+        lat = set(args.get("latent") or [])
+        sel = set(args.get("selection") or [])
+        raw_nodes = list(args.get("nodes") or [])
+        directed = [(e[0], e[1]) for e in (args.get("directed_edges") or []) if len(e) == 2]
+        bidirected = [(e[0], e[1]) for e in (args.get("bidirected_edges") or []) if len(e) == 2]
+        for u, v in directed + bidirected:
+            if u not in raw_nodes:
+                raw_nodes.append(u)
+            if v not in raw_nodes:
+                raw_nodes.append(v)
+
+        c_nodes: List[CausalNode] = []
+        for nid in raw_nodes:
+            role = (
+                "exposure" if nid == x else
+                "outcome" if nid == y else
+                "latent" if nid in lat else
+                "selection" if nid in sel else
+                "other"
+            )
+            c_nodes.append(CausalNode(id=nid, label=nid, role=role, observed=(nid not in lat)))
+        c_edges: List[CausalEdge] = [
+            CausalEdge(source=u, target=v, edge_type="directed", approved_by_researcher=True)
+            for u, v in directed
+        ] + [
+            CausalEdge(source=u, target=v, edge_type="bidirected", approved_by_researcher=True)
+            for u, v in bidirected
+        ]
+        seed = int(args.get("seed", 2026))
+        sim = da.simulate_dag_dataset(
+            c_nodes,
+            c_edges,
+            n=int(args.get("n", 2000)),
+            seed=seed,
+        )
+        csv_text = sim["df"].to_csv(index=False)
+        out_path = args.get("output_csv_path")
+        saved_to = None
+        if out_path:
+            p = Path(str(out_path)).expanduser().resolve()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(csv_text, encoding="utf-8")
+            saved_to = str(p)
+        return {
+            "n_rows": sim["n_rows"],
+            "columns": list(sim["df"].columns),
+            "true_ate": sim["true_ate"],
+            "latent_omitted": sim["latent_omitted"],
+            "seed": seed,
+            "saved_to": saved_to,
+            "preview_csv": "\n".join(csv_text.splitlines()[:6]),
+        }
 
     raise ValueError(f"Unknown tool: {name}")
 

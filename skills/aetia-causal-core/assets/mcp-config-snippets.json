@@ -1,0 +1,28 @@
+{
+  "claude_code_or_claude_desktop": {
+    "mcpServers": {
+      "aetia": {
+        "command": "aetia-mcp",
+        "args": []
+      }
+    }
+  },
+  "cursor_mcp_json": {
+    "mcpServers": {
+      "aetia": {
+        "command": "python",
+        "args": ["-m", "backend.mcp_server"],
+        "cwd": "/path/to/Aetia"
+      }
+    }
+  },
+  "vscode_copilot_mcp_json": {
+    "servers": {
+      "aetia": {
+        "type": "stdio",
+        "command": "aetia-mcp",
+        "args": []
+      }
+    }
+  }
+}
